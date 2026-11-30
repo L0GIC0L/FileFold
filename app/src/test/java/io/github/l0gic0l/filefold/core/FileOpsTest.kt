@@ -109,8 +109,8 @@ class FileOpsTest {
     }
 
     @Test
-    fun `listing hides dot files unless asked and reports folder sizes`() {
-        write("visible.txt", "12345")
+    fun `listing hides dot files unless asked and reads sizes and dates`() {
+        val visible = write("visible.txt", "12345").apply { setLastModified(1_700_000_000_000L) }
         write(".secret")
         write("folder/one.txt")
         write("folder/two.txt")
@@ -118,9 +118,35 @@ class FileOpsTest {
         val shown = FileOps.list(tmp.root, showHidden = false).associateBy { it.name }
         assertEquals(setOf("visible.txt", "folder"), shown.keys)
         assertEquals(5L, shown.getValue("visible.txt").size)
-        assertEquals(2, shown.getValue("folder").itemCount)
+        assertEquals(visible.lastModified(), shown.getValue("visible.txt").modified)
+        assertEquals(visible.absolutePath, shown.getValue("visible.txt").path)
+        assertTrue(shown.getValue("folder").isDirectory)
+        assertEquals(0L, shown.getValue("folder").size)
         assertEquals(3, FileOps.list(tmp.root, showHidden = true).size)
         assertThrows(IOException::class.java) { FileOps.list(File(tmp.root, "missing"), showHidden = true) }
+    }
+
+    @Test
+    fun `listing leaves sub-folder counts to be filled in afterwards`() {
+        // Reading every sub-folder just to count it is what made big folders slow to open.
+        write("folder/one.txt")
+        write("folder/two.txt")
+        write("folder/.hidden")
+        File(tmp.root, "empty").mkdir()
+
+        val listed = FileOps.list(tmp.root, showHidden = false).associateBy { it.name }
+        assertEquals(-1, listed.getValue("folder").itemCount)
+        assertEquals(3, FileOps.countChildren(File(tmp.root, "folder")))
+        assertEquals(0, FileOps.countChildren(File(tmp.root, "empty")))
+        assertEquals(-1, FileOps.countChildren(File(tmp.root, "missing")))
+    }
+
+    @Test
+    fun `a listing that is no longer wanted stops`() {
+        repeat(200) { write("many/f$it.txt") }
+        assertThrows(CancellationException::class.java) {
+            FileOps.list(File(tmp.root, "many"), showHidden = false, progress = Progress(isActive = { false }))
+        }
     }
 
     @Test

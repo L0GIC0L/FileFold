@@ -41,6 +41,7 @@ import io.github.l0gic0l.filefold.util.IncomingFiles
 import io.github.l0gic0l.filefold.util.Launch
 import io.github.l0gic0l.filefold.util.MediaInfo
 import io.github.l0gic0l.filefold.util.Place
+import io.github.l0gic0l.filefold.util.RecentFiles
 import io.github.l0gic0l.filefold.util.Storage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -476,7 +477,9 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     fun onResume() {
         places = Storage.volumes(getApplication()) + Storage.shortcuts()
         recentFiles = recentFiles?.filter { File(it.path).exists() }
-        if (operationJob?.isActive != true) loadAll()
+        // A load still running (one just started for a link from another app, say) is left to finish,
+        // not restarted: an abandoned load of a big folder would otherwise run on alongside the new one.
+        if (operationJob?.isActive != true) panes.filter { it.loadJob?.isActive != true }.forEach(::load)
     }
 
     /** Goes one level up. Returns false when there is nowhere further up. */
@@ -590,13 +593,16 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun load(p: FolderPane) {
         p.loadJob?.cancel()
+        p.countJob?.cancel()
         val target = p.location
+        // The last listing of this folder, whose sub-folder counts can be reused where nothing changed.
+        val previous = listingCache[target.key]
         p.loadJob = viewModelScope.launch {
             p.loading = true
             try {
                 var problem: String? = null
                 p.rawItems = when (target) {
-                    is Location.Disk -> withContext(Dispatchers.IO) { FileOps.list(File(target.path), settings.showHidden) }
+                    is Location.Disk -> listDisk(File(target.path))
                     is Location.InArchive -> {
                         val session = openArchive(target.archivePath)
                         when {
@@ -633,9 +639,63 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
                 p.loading = false
             }
             applyFilterAndSort(p)
+            if (target is Location.Disk && p.error == null) countFolders(p, target, previous)
             if (p.search?.isActive == true) runSearch(p)
             computeSizes(p)
             prefetchParent(target)
+        }
+    }
+
+    /** Lists a folder off the main thread; stops reading if the listing is no longer wanted. */
+    private suspend fun listDisk(dir: File): List<FileItem> {
+        val showHidden = settings.showHidden
+        return withContext(Dispatchers.IO) {
+            val job = coroutineContext.job
+            FileOps.list(dir, showHidden, Progress(isActive = { job.isActive }))
+        }
+    }
+
+    /**
+     * Fills in how many items each sub-folder holds, once the folder is already on screen.
+     * Reading a big sub-folder can take seconds on Android's shared storage, so this never holds
+     * the folder up. A count from the last visit is kept while the sub-folder is unchanged (adding
+     * or removing anything in it changes its modified time). Counts are worked out top row first
+     * and shown in small batches.
+     */
+    private fun countFolders(p: FolderPane, target: Location.Disk, previous: List<FileItem>?) {
+        p.countJob?.cancel()
+        val known = previous.orEmpty().filter { it.isDirectory && it.itemCount >= 0 }.associateBy { it.path }
+        fun reuse(item: FileItem): FileItem {
+            if (!item.isDirectory || item.itemCount >= 0) return item
+            val before = known[item.path]?.takeIf { it.modified == item.modified } ?: return item
+            return item.copy(itemCount = before.itemCount)
+        }
+        if (known.isNotEmpty()) {
+            p.rawItems = p.rawItems.map(::reuse)
+            listingCache[target.key] = p.rawItems
+            applyFilterAndSort(p)
+        }
+        // In the order the folder shows them (not search results), so the rows on screen fill in first.
+        val pending = p.rawItems.filter { it.isDirectory && it.itemCount < 0 }.sortedWith(settings.sort.comparator()).map { it.path }
+        if (pending.isEmpty()) return
+        p.countJob = viewModelScope.launch {
+            val counts = HashMap<String, Int>()
+            fun show() {
+                if (counts.isEmpty() || p.location != target) return
+                p.rawItems = p.rawItems.map { item -> counts[item.path]?.let { item.copy(itemCount = it) } ?: item }
+                listingCache[target.key] = p.rawItems
+                applyFilterAndSort(p)
+                counts.clear()
+            }
+            var shown = System.nanoTime()
+            for (path in pending) {
+                counts[path] = withContext(Dispatchers.IO) { FileOps.countChildren(File(path)) }
+                if (System.nanoTime() - shown > 150_000_000L) {
+                    show()
+                    shown = System.nanoTime()
+                }
+            }
+            show()
         }
     }
 
@@ -644,15 +704,10 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         if (recentFiles != null || recentJob?.isActive == true) return
         val showHidden = settings.showHidden
         recentJob = viewModelScope.launch {
-            val found = withContext(Dispatchers.IO) {
-                val all = ArrayList<FileItem>()
-                try {
-                    FileSearch.search(Storage.primaryRoot, SearchQuery(recent = true), showHidden) { all += it }
-                } catch (_: IOException) {
-                }
-                all.sortedByDescending { it.modified }.take(RECENT_ON_HOME)
-            }
-            recentFiles = found
+            val since = System.currentTimeMillis() - FileSearch.RECENT_DAYS * 86_400_000L
+            // Android's media index already knows what changed lately; walking all of storage to
+            // find out took many seconds and slowed every folder opened meanwhile.
+            recentFiles = withContext(Dispatchers.IO) { RecentFiles.query(getApplication(), since, RECENT_ON_HOME, showHidden) }
         }
     }
 
@@ -662,7 +717,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         if (listingCache.containsKey(parent.key)) return
         val listing = try {
             when (parent) {
-                is Location.Disk -> withContext(Dispatchers.IO) { FileOps.list(File(parent.path), settings.showHidden) }
+                is Location.Disk -> listDisk(File(parent.path))
                 is Location.InArchive -> archives[parent.archivePath]?.index?.list(parent.dir)
                 Location.Trash, Location.Home -> null
             }

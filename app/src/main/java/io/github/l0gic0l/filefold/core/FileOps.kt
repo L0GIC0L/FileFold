@@ -3,6 +3,9 @@ package io.github.l0gic0l.filefold.core
 import java.io.File
 import java.io.IOException
 import java.nio.file.Files
+import java.nio.file.LinkOption
+import java.nio.file.Path
+import java.nio.file.attribute.BasicFileAttributes
 
 /** Blocking file system operations. Call these from a background thread. */
 object FileOps {
@@ -10,27 +13,55 @@ object FileOps {
     /** Characters Android's shared storage (FAT/exFAT rules) refuses in a file name. */
     private const val ILLEGAL_NAME_CHARS = "/\\:*?\"<>|"
 
+    /**
+     * One file or folder as a list item. Type, size and date come from a single look-up: on
+     * Android's shared storage every look-up is a round trip through the storage service, so
+     * asking for them one at a time made big folders three times slower to open. A folder's
+     * item count is left unknown (-1); [countChildren] fills it in later.
+     */
     fun toItem(file: File): FileItem {
-        val isDirectory = file.isDirectory
+        val attrs = attributes(file.toPath())
+        val isDirectory = attrs?.isDirectory ?: file.isDirectory
         return FileItem(
             name = file.name,
             path = file.absolutePath,
             isDirectory = isDirectory,
-            size = if (isDirectory) 0 else file.length(),
-            modified = file.lastModified(),
-            itemCount = if (isDirectory) file.list()?.size ?: -1 else -1,
+            size = if (isDirectory) 0 else attrs?.size() ?: file.length(),
+            modified = attrs?.lastModifiedTime()?.toMillis() ?: file.lastModified(),
         )
     }
 
-    /** Lists a folder, unsorted. Throws when the folder cannot be read. */
-    fun list(dir: File, showHidden: Boolean): List<FileItem> {
-        val children = dir.listFiles()
-            ?: throw IOException(if (dir.exists()) "Android does not allow access to this folder" else "Folder no longer exists")
-        return children.asSequence()
-            .filter { showHidden || !it.name.startsWith(".") }
-            .map(::toItem)
-            .toList()
+    /** A file's attributes, following a link to what it points at; a broken link's own, or null if gone. */
+    private fun attributes(path: Path): BasicFileAttributes? = try {
+        Files.readAttributes(path, BasicFileAttributes::class.java)
+    } catch (_: IOException) {
+        try {
+            Files.readAttributes(path, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
+        } catch (_: IOException) {
+            null
+        }
     }
+
+    /**
+     * Lists a folder, unsorted, without opening its sub-folders (see [toItem]). Throws when the
+     * folder cannot be read, and stops as soon as [progress] says the listing is no longer wanted,
+     * so an abandoned listing does not keep the storage busy.
+     */
+    fun list(dir: File, showHidden: Boolean, progress: Progress = Progress.None): List<FileItem> {
+        val names = dir.list()
+            ?: throw IOException(if (dir.exists()) "Android does not allow access to this folder" else "Folder no longer exists")
+        val items = ArrayList<FileItem>(names.size)
+        for ((index, name) in names.withIndex()) {
+            if (index % 32 == 0) progress.ensureActive()
+            // Hidden entries are skipped before anything is read about them.
+            if (!showHidden && name.startsWith(".")) continue
+            items += toItem(File(dir, name))
+        }
+        return items
+    }
+
+    /** How many items [dir] holds, hidden ones included; -1 when it cannot be read. */
+    fun countChildren(dir: File): Int = dir.list()?.size ?: -1
 
     /** Returns an error message for an unusable file name, or null when it is fine. */
     fun validateName(name: String): String? = when {

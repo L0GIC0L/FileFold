@@ -73,9 +73,13 @@ class FolderPane(tabs: List<BrowserTab>, activeTabId: Long = tabs.first().id) {
 
     internal var loadJob: Job? = null
 
+    /** Fills in sub-folder item counts after the listing is shown. */
+    internal var countJob: Job? = null
+
     /** Stops everything running for this pane, when it is closed. */
     internal fun cancelJobs() {
         loadJob?.cancel()
+        countJob?.cancel()
         searchJob?.cancel()
         sizeJob?.cancel()
     }
