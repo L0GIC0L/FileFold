@@ -18,8 +18,12 @@ import io.github.l0gic0l.filefold.core.FileKind
 import io.github.l0gic0l.filefold.core.GroupRule
 import io.github.l0gic0l.filefold.core.SortGroup
 import io.github.l0gic0l.filefold.core.SortOptions
+import io.github.l0gic0l.filefold.remote.RemoteServer
+import io.github.l0gic0l.filefold.remote.ServerCodec
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 
 enum class ThemeMode(val label: String) { SYSTEM("Follow system"), LIGHT("Light"), DARK("Dark") }
@@ -108,6 +112,7 @@ class SettingsRepository(private val context: Context) {
         fun tabs(pane: Int) = stringPreferencesKey(if (pane == 0) "tabs" else "tabs_${pane + 1}")
         fun activeTab(pane: Int) = intPreferencesKey(if (pane == 0) "active_tab" else "active_tab_${pane + 1}")
         val focusedPane = intPreferencesKey("focused_pane")
+        val networkDrives = stringPreferencesKey("network_drives")
 
         val themeMode = stringPreferencesKey("theme_mode")
         val colorSource = stringPreferencesKey("color_source")
@@ -177,6 +182,28 @@ class SettingsRepository(private val context: Context) {
             SavedPane(prefs[Keys.tabs(pane)]?.split('\n')?.filter { it.isNotEmpty() }.orEmpty(), prefs[Keys.activeTab(pane)] ?: 0)
         }.filter { it.tabs.isNotEmpty() }
         SavedTabs(panes, prefs[Keys.focusedPane] ?: 0)
+    }
+
+    /** Saved network drives, passwords decrypted. Kept apart from [settings] like the tabs. */
+    val networkDrives: Flow<List<RemoteServer>> = context.dataStore.data.map { prefs ->
+        ServerCodec.decode(prefs[Keys.networkDrives].orEmpty(), SecretBox::open)
+    }.flowOn(Dispatchers.IO) // Decrypting the passwords is a call into the system's key store.
+
+    /** Adds [server], or replaces the saved drive with the same id. */
+    suspend fun saveNetworkDrive(server: RemoteServer) = editDrives { drives ->
+        if (drives.any { it.id == server.id }) drives.map { if (it.id == server.id) server else it } else drives + server
+    }
+
+    suspend fun removeNetworkDrive(id: String) = editDrives { drives -> drives.filterNot { it.id == id } }
+
+    /** Remembers the identity a drive's server presented the first time (see [RemoteServer.fingerprint]). */
+    suspend fun setDriveFingerprint(id: String, fingerprint: String) = editDrives { drives ->
+        drives.map { if (it.id == id) it.copy(fingerprint = fingerprint) else it }
+    }
+
+    private suspend fun editDrives(change: (List<RemoteServer>) -> List<RemoteServer>) = edit { prefs ->
+        val drives = ServerCodec.decode(prefs[Keys.networkDrives].orEmpty(), SecretBox::open)
+        prefs[Keys.networkDrives] = ServerCodec.encode(change(drives), SecretBox::seal)
     }
 
     suspend fun setTabs(panes: List<SavedPane>, focused: Int) = edit {

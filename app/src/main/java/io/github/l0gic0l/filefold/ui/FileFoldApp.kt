@@ -25,6 +25,8 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Settings
@@ -77,6 +79,7 @@ import androidx.window.core.layout.WindowSizeClass
 import androidx.window.core.layout.computeWindowSizeClass
 import io.github.l0gic0l.filefold.ui.browser.BrowserDialogs
 import io.github.l0gic0l.filefold.ui.browser.BrowserPane
+import io.github.l0gic0l.filefold.ui.browser.BrowserDialog
 import io.github.l0gic0l.filefold.ui.browser.BrowserViewModel
 import io.github.l0gic0l.filefold.ui.browser.LocalBackTakenOver
 import io.github.l0gic0l.filefold.ui.browser.Location
@@ -289,6 +292,7 @@ private fun PlacesDrawer(vm: BrowserViewModel, onDone: () -> Unit) {
                 )
             }
         }
+        DrivesSection(vm, onDone)
         DrawerDivider()
         NavigationDrawerItem(
             label = { Text("Recent files") },
@@ -362,6 +366,55 @@ private fun FavouritesSection(vm: BrowserViewModel, current: String?, open: (Str
     }
 }
 
+/** Saved network drives, with a button to add one and a pencil on each to change it. */
+@Composable
+private fun DrivesSection(vm: BrowserViewModel, onDone: () -> Unit) {
+    DrawerDivider()
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 16.dp, end = 4.dp)) {
+        Text(
+            "Network drives",
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.weight(1f).padding(vertical = 8.dp),
+        )
+        TextButton(onClick = { vm.dialog = BrowserDialog.EditServer(null); onDone() }) {
+            Icon(Icons.Default.Add, null, Modifier.size(18.dp))
+            Spacer(Modifier.width(6.dp))
+            Text("Add")
+        }
+    }
+    if (vm.servers.isEmpty()) {
+        Text(
+            "Open shared folders on a NAS, a PC or a server, over SMB, SFTP or FTP.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
+        )
+    }
+    vm.servers.forEach { server ->
+        NavigationDrawerItem(
+            label = {
+                Column {
+                    Text(server.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        "${server.protocol.name} · ${server.host}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            },
+            icon = { Icon(Icons.Default.Dns, null) },
+            badge = {
+                IconButton(onClick = { vm.dialog = BrowserDialog.EditServer(server); onDone() }) { Icon(Icons.Default.Edit, "Edit ${server.title}") }
+            },
+            selected = (vm.location as? Location.Remote)?.serverId == server.id,
+            onClick = { vm.openServer(server); onDone() },
+        )
+    }
+}
+
 @Composable
 private fun DrawerDivider() = HorizontalDivider(Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
 
@@ -409,6 +462,22 @@ private fun PlacesRail(vm: BrowserViewModel) {
                     onClick = { vm.toggleFavorite(here) },
                     icon = { Icon(Icons.Default.StarBorder, null) },
                     label = { Text("Favourite") },
+                )
+            }
+            vm.servers.forEach { server ->
+                NavigationRailItem(
+                    selected = (vm.location as? Location.Remote)?.serverId == server.id,
+                    onClick = { vm.openServer(server) },
+                    icon = { Icon(Icons.Default.Dns, null) },
+                    label = { Text(server.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                )
+            }
+            if (vm.servers.isEmpty()) {
+                NavigationRailItem(
+                    selected = false,
+                    onClick = { vm.dialog = BrowserDialog.EditServer(null) },
+                    icon = { Icon(Icons.Default.Dns, null) },
+                    label = { Text("Add drive") },
                 )
             }
             NavigationRailItem(

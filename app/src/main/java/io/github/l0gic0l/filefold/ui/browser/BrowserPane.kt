@@ -46,6 +46,7 @@ import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.Splitscreen
 import androidx.compose.material.icons.filled.DataUsage
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.FlipToBack
@@ -125,7 +126,7 @@ import java.io.File
 fun BrowserPane(vm: BrowserViewModel, showMenuButton: Boolean, onMenu: () -> Unit) {
     val location = vm.location
     val inArchive = location is Location.InArchive
-    val title = remember(location, vm.places) { vm.tabLabel(location) }
+    val title = remember(location, vm.places, vm.servers) { vm.tabLabel(location) }
 
     // Selection and search close on back; going up a folder is the predictive gesture in FolderPages.
     BackHandler(enabled = !LocalBackTakenOver.current && (vm.selectionMode || vm.search != null)) { vm.back() }
@@ -181,7 +182,7 @@ fun openSettings(context: Context) = context.startActivity(Intent(context, Setti
 @Composable
 private fun BrowserActions(vm: BrowserViewModel, inArchive: Boolean) {
     val context = LocalContext.current
-    val listed = vm.location is Location.Disk || vm.location is Location.InArchive
+    val listed = vm.location is Location.Disk || vm.location is Location.InArchive || vm.location is Location.Remote
     IconButton(onClick = vm::openSearch) { Icon(Icons.Default.Search, "Search") }
     if (listed) SortMenu(vm)
     var open by remember { mutableStateOf(false) }
@@ -212,6 +213,12 @@ private fun BrowserActions(vm: BrowserViewModel, inArchive: Boolean) {
                 Location.Trash -> item("Empty trash…", Icons.Default.DeleteForever) {
                     if (vm.items.isEmpty()) vm.message("The trash is already empty") else vm.dialog = BrowserDialog.EmptyTrash
                 }
+                is Location.Remote -> {
+                    item("New folder", Icons.Default.CreateNewFolder) { vm.dialog = BrowserDialog.NewFolder }
+                    vm.servers.firstOrNull { it.id == location.serverId }?.let { server ->
+                        item("Edit drive…", Icons.Default.Edit) { vm.dialog = BrowserDialog.EditServer(server) }
+                    }
+                }
                 Location.Home -> Unit
             }
             if (listed) {
@@ -230,7 +237,7 @@ private fun BrowserActions(vm: BrowserViewModel, inArchive: Boolean) {
             if (vm.location !is Location.Home) item("Select all", Icons.Default.SelectAll) { vm.selectAll() }
             item("Refresh", Icons.Default.Refresh) { vm.refresh() }
             item("Settings", Icons.Default.Settings) { openSettings(context) }
-            if (vm.location is Location.Disk) {
+            if (vm.location is Location.Disk || vm.location is Location.Remote) {
                 HorizontalDivider()
                 DropdownMenuItem(
                     text = { Text("Show hidden files") },
@@ -412,6 +419,14 @@ private fun SelectionBar(vm: BrowserViewModel) {
                     if (location is Location.InArchive && single != null && single.isDirectory) {
                         action("Open in new tab", Icons.Default.Tab) { vm.openInNewTab(single) }
                     }
+                    if (location is Location.Remote && single != null) {
+                        if (single.isDirectory) action("Open in new tab", Icons.Default.Tab) { vm.openInNewTab(single) }
+                        if (vm.search?.isActive == true) action("Show in its folder", Icons.Default.FolderOpen) { vm.showInFolder(single) }
+                        action("Details", Icons.Default.Info) {
+                            vm.clearSelection()
+                            vm.showDetail(DetailTarget.Remote(location.serverId, single.path))
+                        }
+                    }
                     action("Invert selection", Icons.Default.FlipToBack) { vm.invertSelection() }
                 }
             }
@@ -442,6 +457,13 @@ private fun SelectionToolbar(vm: BrowserViewModel) {
                 action(Icons.Default.RestoreFromTrash, "Restore") { vm.restoreFromTrash(selected) }
                 action(Icons.Default.DeleteForever, "Delete for good") { vm.dialog = BrowserDialog.Delete(selected) }
             }
+            // Files on a drive are not on the phone, so sharing them and renaming many at once are left out.
+            is Location.Remote -> {
+                action(Icons.Default.ContentCopy, "Copy") { vm.copySelection(cut = false) }
+                action(Icons.Default.ContentCut, "Move") { vm.copySelection(cut = true) }
+                if (single != null) action(Icons.Default.DriveFileRenameOutline, "Rename") { vm.dialog = BrowserDialog.Rename(single) }
+                action(Icons.Default.Delete, "Delete") { vm.dialog = BrowserDialog.Delete(selected) }
+            }
             else -> {
                 action(Icons.Default.ContentCopy, "Copy") { vm.copySelection(cut = false) }
                 action(Icons.Default.ContentCut, "Move") { vm.copySelection(cut = true) }
@@ -467,7 +489,7 @@ private fun suggestedArchiveName(vm: BrowserViewModel, selected: List<FileItem>)
 }
 
 @Composable
-internal fun NewItemButton(vm: BrowserViewModel, modifier: Modifier = Modifier) {
+internal fun NewItemButton(vm: BrowserViewModel, textFiles: Boolean, modifier: Modifier = Modifier) {
     var open by remember { mutableStateOf(false) }
     Box(modifier) {
         FloatingActionButton(onClick = { open = true }) { Icon(Icons.Default.Add, "Create new") }
@@ -477,11 +499,13 @@ internal fun NewItemButton(vm: BrowserViewModel, modifier: Modifier = Modifier) 
                 leadingIcon = { Icon(Icons.Default.CreateNewFolder, null) },
                 onClick = { open = false; vm.dialog = BrowserDialog.NewFolder },
             )
-            DropdownMenuItem(
-                text = { Text("New text file") },
-                leadingIcon = { Icon(Icons.AutoMirrored.Filled.NoteAdd, null) },
-                onClick = { open = false; vm.dialog = BrowserDialog.NewFile },
-            )
+            if (textFiles) {
+                DropdownMenuItem(
+                    text = { Text("New text file") },
+                    leadingIcon = { Icon(Icons.AutoMirrored.Filled.NoteAdd, null) },
+                    onClick = { open = false; vm.dialog = BrowserDialog.NewFile },
+                )
+            }
         }
     }
 }
@@ -492,6 +516,7 @@ private fun PasteBar(vm: BrowserViewModel, clip: Clipboard) {
     val verb = when (clip) {
         is Clipboard.Entries -> "to extract"
         is Clipboard.Files -> if (clip.cut) "to move" else "to copy"
+        is Clipboard.Remote -> if (clip.cut) "to move" else "to copy"
     }
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainerHigh,

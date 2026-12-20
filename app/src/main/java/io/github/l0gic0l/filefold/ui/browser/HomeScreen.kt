@@ -25,6 +25,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.DataUsage
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.AssistChip
@@ -51,6 +52,7 @@ import io.github.l0gic0l.filefold.core.FileKind
 import io.github.l0gic0l.filefold.core.FileSearch
 import io.github.l0gic0l.filefold.core.SearchQuery
 import io.github.l0gic0l.filefold.core.SortGroup
+import io.github.l0gic0l.filefold.remote.RemoteServer
 import io.github.l0gic0l.filefold.ui.components.FileIcon
 import io.github.l0gic0l.filefold.ui.components.iconFor
 import io.github.l0gic0l.filefold.ui.theme.LocalFileColors
@@ -76,7 +78,7 @@ private val categories = listOf(
 
 /**
  * The start page: how full each storage volume is, shortcuts to every image, video, document
- * and so on, the standard folders, favourites, and files changed in the last week.
+ * and so on, the standard folders, favourites, network drives, and files changed in the last week.
  */
 @Composable
 fun HomeScreen(vm: BrowserViewModel, p: FolderPane, enabled: Boolean, bottomPadding: Dp) {
@@ -116,6 +118,22 @@ fun HomeScreen(vm: BrowserViewModel, p: FolderPane, enabled: Boolean, bottomPadd
             Column(wide) {
                 SectionTitle("Folders")
                 PlaceChips(shortcuts, favorites, onPlace = { path -> act { vm.openPlace(path) } }, onTrash = { act { vm.openTrash() } })
+            }
+        }
+
+        item(key = "drives") {
+            Column(wide) {
+                SectionTitle("Network drives", action = "Add" to { act { vm.dialog = BrowserDialog.EditServer(null) } })
+                if (vm.servers.isEmpty()) {
+                    Text(
+                        "Open shared folders on a NAS, a PC or a server, over SMB, SFTP or FTP.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 4.dp),
+                    )
+                } else {
+                    DriveChips(vm.servers) { server -> act { vm.openServer(server) } }
+                }
             }
         }
 
@@ -248,6 +266,20 @@ private fun CategoryGrid(onClick: (Category) -> Unit) {
                     repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
                 }
             }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun DriveChips(servers: List<RemoteServer>, onOpen: (RemoteServer) -> Unit) {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        servers.forEach { server ->
+            AssistChip(
+                onClick = { onOpen(server) },
+                label = { Text(server.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                leadingIcon = { Icon(Icons.Default.Dns, null, Modifier.size(18.dp)) },
+            )
         }
     }
 }

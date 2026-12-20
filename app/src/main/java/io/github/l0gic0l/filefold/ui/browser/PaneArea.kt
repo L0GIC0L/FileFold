@@ -35,6 +35,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloseFullscreen
+import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FolderZip
 import androidx.compose.material.icons.filled.Home
@@ -246,9 +247,14 @@ private fun PaneColumn(
         Box(Modifier.weight(1f)) {
             FolderPages(vm, p, focused, bottomPadding)
             // The create button belongs to the side it creates in: the focused one.
-            val canCreate = p.location is Location.Disk && !p.selectionMode && p.search == null && vm.clipboard == null
+            val canCreate = (p.location is Location.Disk || p.location is Location.Remote) &&
+                !p.selectionMode && p.search == null && vm.clipboard == null
             if (focused && canCreate) {
-                NewItemButton(vm, Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = bottomPadding + 16.dp))
+                NewItemButton(
+                    vm,
+                    textFiles = p.location is Location.Disk,
+                    modifier = Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = bottomPadding + 16.dp),
+                )
             }
         }
     }
@@ -276,6 +282,7 @@ private fun tabIcon(location: Location): ImageVector = when (location) {
     Location.Home -> Icons.Default.Home
     Location.Trash -> Icons.Default.RestoreFromTrash
     is Location.Disk -> Icons.Default.Folder
+    is Location.Remote -> Icons.Default.Dns
 }
 
 /**

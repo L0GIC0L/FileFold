@@ -66,6 +66,8 @@ android {
             excludes += "/META-INF/{AL2.0,LGPL2.1,DEPENDENCIES,LICENSE*,NOTICE*}"
             // Bouncy Castle and JSch ship Java 9+ variants of some classes; Android uses the base ones.
             excludes += "/META-INF/versions/**"
+            // Data for Bouncy Castle's post-quantum signatures and certificate path messages; smbj uses neither.
+            excludes += "/org/bouncycastle/**/*.properties"
         }
     }
 }

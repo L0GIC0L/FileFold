@@ -30,6 +30,13 @@ import io.github.l0gic0l.filefold.core.TextDocument
 import io.github.l0gic0l.filefold.data.AppSettings
 import io.github.l0gic0l.filefold.data.SavedPane
 import io.github.l0gic0l.filefold.data.SettingsRepository
+import io.github.l0gic0l.filefold.remote.IdentityChangedException
+import io.github.l0gic0l.filefold.remote.RemoteEntry
+import io.github.l0gic0l.filefold.remote.RemoteException
+import io.github.l0gic0l.filefold.remote.RemoteFs
+import io.github.l0gic0l.filefold.remote.RemotePath
+import io.github.l0gic0l.filefold.remote.RemoteServer
+import io.github.l0gic0l.filefold.remote.RemoteTransfers
 import io.github.l0gic0l.filefold.ui.detail.DetailContent
 import io.github.l0gic0l.filefold.ui.detail.DetailState
 import io.github.l0gic0l.filefold.ui.detail.DetailTarget
@@ -47,6 +54,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -54,9 +62,12 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * State and actions for browsing. One instance serves the whole window, so a foldable can open,
@@ -126,6 +137,18 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
 
     fun archiveFor(path: String): ArchiveSession? = archives[path]
 
+    /** Saved network drives, in the order they were added. */
+    var servers by mutableStateOf<List<RemoteServer>>(emptyList())
+        private set
+
+    /** One open connection per drive, reused while browsing it. The lock keeps it to one request at a time. */
+    private class Connection {
+        val lock = Mutex()
+        var fs: RemoteFs? = null
+    }
+
+    private val connections = ConcurrentHashMap<String, Connection>()
+
     var dialog by mutableStateOf<BrowserDialog?>(null)
 
     var detail by mutableStateOf<DetailState?>(null)
@@ -161,6 +184,17 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     private var pendingOpen: (() -> Unit)? = null
 
     init {
+        viewModelScope.launch {
+            settingsRepo.networkDrives.collect { new ->
+                val old = servers
+                servers = new
+                // A drive that was removed, or given a new address or login, needs a new connection.
+                for (before in old) {
+                    val now = new.firstOrNull { it.id == before.id }
+                    if (now == null || now.copy(fingerprint = "") != before.copy(fingerprint = "")) disconnect(before.id)
+                }
+            }
+        }
         viewModelScope.launch(Dispatchers.IO) {
             previewCache.deleteRecursively()
             File(app.cacheDir, OPENED_DIR).deleteRecursively()
@@ -310,6 +344,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         val loc = location
         val target = when {
             loc is Location.InArchive && item.isDirectory -> Location.InArchive(loc.archivePath, item.path)
+            loc is Location.Remote -> if (item.isDirectory) Location.Remote(loc.serverId, item.path) else return
             item.isDirectory -> Location.Disk(item.path)
             else -> Location.InArchive(item.path, "")
         }
@@ -355,6 +390,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         is Location.InArchive -> if (loc.dir.isEmpty()) File(loc.archivePath).name else ArchiveIndex.nameOf(loc.dir)
         Location.Trash -> "Trash"
         Location.Home -> "Home"
+        is Location.Remote -> if (loc.path.isEmpty()) driveTitle(loc.serverId) else RemotePath.name(loc.path)
     }
 
     private fun persistTabs() {
@@ -366,9 +402,17 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     /** Reopens the tabs (and split view) from last time, skipping folders that have since gone. */
     private suspend fun restoreTabs() {
         val saved = settingsRepo.savedTabs.first()
+        val drives = settingsRepo.networkDrives.first()
         val restored = withContext(Dispatchers.IO) {
             saved.panes.map { pane ->
-                pane to pane.tabs.mapNotNull(Location::decode).filter { it is Location.Trash || it is Location.Home || File(it.diskPath).exists() }
+                pane to pane.tabs.mapNotNull(Location::decode).filter {
+                    when (it) {
+                        Location.Trash, Location.Home -> true
+                        // Not reached yet: that waits until the tab is shown.
+                        is Location.Remote -> drives.any { d -> d.id == it.serverId }
+                        else -> File(it.diskPath).exists()
+                    }
+                }
             }.filter { it.second.isNotEmpty() }
         }
         if (restored.isEmpty()) return
@@ -502,6 +546,8 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         }
         Location.Trash -> Location.Home
         Location.Home -> null
+        is Location.Remote ->
+            if (location.path.isEmpty()) Location.Home else Location.Remote(location.serverId, RemotePath.parent(location.path))
     }
 
     private fun volumeRoots(): List<File> = volumes.map { File(it.path) }
@@ -524,6 +570,15 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         val home = Crumb("Home", Location.Home)
         if (loc is Location.Home) return listOf(home)
         if (loc is Location.Trash) return listOf(home, Crumb("Trash", loc))
+        if (loc is Location.Remote) {
+            val crumbs = arrayListOf(home, Crumb(driveTitle(loc.serverId), Location.Remote(loc.serverId, "")))
+            var path = ""
+            loc.path.split('/').filter { it.isNotEmpty() }.forEach { part ->
+                path = RemotePath.join(path, part)
+                crumbs += Crumb(part, Location.Remote(loc.serverId, path))
+            }
+            return crumbs
+        }
         val crumbs = arrayListOf(home)
         val diskPath = loc.diskPath
         val root = Storage.volumeRootOf(volumes, diskPath)
@@ -566,6 +621,9 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
                 else showDetail(DetailTarget.Entry(loc.archivePath, item.path))
             // Trashed items can be looked at, but folders are only opened once they are restored.
             Location.Trash -> showDetail(DetailTarget.Disk(item.path))
+            is Location.Remote ->
+                if (item.isDirectory) navigate(Location.Remote(loc.serverId, item.path))
+                else showDetail(DetailTarget.Remote(loc.serverId, item.path))
         }
     }
 
@@ -574,6 +632,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         when (val loc = location) {
             is Location.Disk, Location.Home -> File(item.path).parent?.let { navigate(Location.Disk(it)) }
             is Location.InArchive -> navigate(Location.InArchive(loc.archivePath, ArchiveIndex.parentOf(item.path)))
+            is Location.Remote -> navigate(Location.Remote(loc.serverId, RemotePath.parent(item.path)))
             Location.Trash -> Unit
         }
     }
@@ -626,6 +685,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
                         loadRecent()
                         emptyList()
                     }
+                    is Location.Remote -> listRemote(target)
                 }
                 p.error = problem
                 if (problem == null) listingCache[target.key] = p.rawItems
@@ -719,6 +779,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
             when (parent) {
                 is Location.Disk -> listDisk(File(parent.path))
                 is Location.InArchive -> archives[parent.archivePath]?.index?.list(parent.dir)
+                is Location.Remote -> listRemote(parent)
                 Location.Trash, Location.Home -> null
             }
         } catch (e: IOException) {
@@ -870,7 +931,8 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
                     is Location.InArchive -> archives[target.archivePath]?.let { session ->
                         deliver(session.index.search(target.dir, FileSearch.MAX_RESULTS, ::matches))
                     }
-                    Location.Trash -> deliver(p.rawItems.filter(::matches))
+                    // Walking a whole drive over the network would take too long; the open folder is filtered.
+                    Location.Trash, is Location.Remote -> deliver(p.rawItems.filter(::matches))
                     Location.Home -> Unit
                 }
             } catch (e: CancellationException) {
@@ -898,7 +960,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
             val parent = ArchiveIndex.parentOf(item.path)
             if (parent == loc.dir) null else "in ${parent.removePrefix(loc.dir).trimStart('/')}"
         }
-        Location.Home -> null
+        Location.Home, is Location.Remote -> null
     }
 
     // ------------------------------------------------------------ storage usage
@@ -994,6 +1056,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
                 val session = archive ?: return
                 Clipboard.Entries(session.file, session.format, session.password, selected.map { it.path }, loc.dir)
             }
+            is Location.Remote -> Clipboard.Remote(loc.serverId, selected.map { it.toEntry() }, cut)
             Location.Trash, Location.Home -> return
         }
         clearSelection()
@@ -1009,11 +1072,18 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         clipboard = null
     }
 
-    val canPaste: Boolean get() = clipboard != null && location is Location.Disk
+    val canPaste: Boolean get() = clipboard != null && (location is Location.Disk || location is Location.Remote)
 
     fun paste() {
         val clip = clipboard ?: return
-        val dest = (location as? Location.Disk)?.path?.let(::File) ?: return
+        when (val loc = location) {
+            is Location.Disk -> pasteToDisk(clip, File(loc.path))
+            is Location.Remote -> pasteToDrive(clip, loc)
+            else -> Unit
+        }
+    }
+
+    private fun pasteToDisk(clip: Clipboard, dest: File) {
         when (clip) {
             is Clipboard.Files -> runOperation(if (clip.cut) "Moving" else "Copying") { progress ->
                 val done = if (clip.cut) FileOps.move(clip.files, dest, progress) else FileOps.copy(clip.files, dest, progress)
@@ -1023,14 +1093,77 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
             is Clipboard.Entries -> extract(clip.archive, clip.format, clip.password, dest, clip.entries, clip.baseDir) {
                 clipboard = null
             }
+            is Clipboard.Remote -> runOperation(if (clip.cut) "Moving" else "Downloading") { progress ->
+                val done = openConnection(clip.serverId).use { fs ->
+                    val files = RemoteTransfers.download(fs, clip.entries, dest, progress)
+                    if (clip.cut) RemoteTransfers.delete(fs, clip.entries, progress)
+                    files
+                }
+                if (clip.cut) withContext(Dispatchers.Main) { clipboard = null }
+                "${if (clip.cut) "Moved" else "Copied"} ${plural(done.size, "item")} to ${dest.name}"
+            }
+        }
+    }
+
+    /** Pastes into a folder on a network drive: uploads from the phone, or moves and copies on the drives. */
+    private fun pasteToDrive(clip: Clipboard, dest: Location.Remote) {
+        val where = tabLabel(dest)
+        when (clip) {
+            is Clipboard.Files -> runOperation(if (clip.cut) "Moving" else "Uploading") { progress ->
+                val done = openConnection(dest.serverId).use { fs -> RemoteTransfers.upload(fs, clip.files, dest.path, progress) }
+                if (clip.cut) {
+                    FileOps.delete(clip.files, progress)
+                    withContext(Dispatchers.Main) { clipboard = null }
+                }
+                "${if (clip.cut) "Moved" else "Copied"} ${plural(done.size, "item")} to $where"
+            }
+            // Extracted on the phone first, then uploaded.
+            is Clipboard.Entries -> runOperation("Extracting") { progress ->
+                val staging = File(appCache, "transfer-${System.nanoTime()}").apply { mkdirs() }
+                try {
+                    Archives.extract(clip.archive, clip.format, staging, clip.password, clip.entries, clip.baseDir, progress)
+                    val files = staging.listFiles().orEmpty().toList()
+                    val done = openConnection(dest.serverId).use { fs -> RemoteTransfers.upload(fs, files, dest.path, progress) }
+                    withContext(Dispatchers.Main) { clipboard = null }
+                    "Extracted ${plural(done.size, "item")} to $where"
+                } finally {
+                    staging.deleteRecursively()
+                }
+            }
+            is Clipboard.Remote -> runOperation(if (clip.cut) "Moving" else "Copying") { progress ->
+                val done = openConnection(clip.serverId).use { from ->
+                    when {
+                        // Within one drive a move is a rename, with nothing sent over the network.
+                        clip.serverId == dest.serverId && clip.cut -> RemoteTransfers.move(from, clip.entries, dest.path, progress)
+                        clip.serverId == dest.serverId ->
+                            RemoteTransfers.copyBetween(from, clip.entries, from, dest.path, File(appCache), progress)
+                        else -> openConnection(dest.serverId).use { to ->
+                            RemoteTransfers.copyBetween(from, clip.entries, to, dest.path, File(appCache), progress)
+                        }.also { if (clip.cut) RemoteTransfers.delete(from, clip.entries, progress) }
+                    }
+                }
+                if (clip.cut) withContext(Dispatchers.Main) { clipboard = null }
+                "${if (clip.cut) "Moved" else "Copied"} ${plural(done.size, "item")} to $where"
+            }
         }
     }
 
     // ------------------------------------------------------------ file operations
 
-    fun createFolder(name: String) = fileAction {
-        val dir = currentDir() ?: return@fileAction
-        FileOps.createFolder(dir, name)
+    fun createFolder(name: String) {
+        val loc = location
+        fileAction {
+            if (loc is Location.Remote) {
+                FileOps.validateName(name)?.let { throw IOException(it) }
+                withRemote(loc.serverId) { fs ->
+                    val path = RemotePath.join(loc.path, name)
+                    if (fs.stat(path) != null) throw IOException("\"$name\" already exists")
+                    fs.mkdir(path)
+                }
+            } else {
+                FileOps.createFolder(currentDir() ?: return@fileAction, name)
+            }
+        }
     }
 
     fun createFile(name: String) = fileAction {
@@ -1039,7 +1172,26 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         withContext(Dispatchers.Main) { showDetail(DetailTarget.Disk(file.path)) }
     }
 
-    fun rename(item: FileItem, newName: String) = fileAction {
+    fun rename(item: FileItem, newName: String) {
+        val loc = location
+        if (loc is Location.Remote) renameOnDrive(loc.serverId, item, newName) else renameOnDisk(item, newName)
+    }
+
+    private fun renameOnDrive(serverId: String, item: FileItem, newName: String) = fileAction {
+        FileOps.validateName(newName)?.let { throw IOException(it) }
+        val target = RemotePath.join(RemotePath.parent(item.path), newName)
+        withRemote(serverId) { fs ->
+            // A change of case only is allowed on servers that ignore case, where the "other" name is this file.
+            if (!target.equals(item.path, ignoreCase = true) && fs.stat(target) != null) throw IOException("\"$newName\" already exists")
+            fs.rename(item.path, target)
+        }
+        withContext(Dispatchers.Main) {
+            if (detail?.target == DetailTarget.Remote(serverId, item.path)) showDetail(DetailTarget.Remote(serverId, target))
+            clearSelection()
+        }
+    }
+
+    private fun renameOnDisk(item: FileItem, newName: String) = fileAction {
         val renamed = FileOps.rename(File(item.path), newName)
         withContext(Dispatchers.Main) {
             // Keep the detail pane pointing at the file under its new name.
@@ -1058,8 +1210,17 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     fun delete(items: List<FileItem>, permanently: Boolean = false) {
         val files = items.map { File(it.path) }
         clearSelection()
+        val loc = location
         when {
-            location is Location.Trash -> {
+            // Network drives have no trash: deleting there is for good, and the dialog says so.
+            loc is Location.Remote -> {
+                val entries = items.map { it.toEntry() }
+                runOperation("Deleting") { progress ->
+                    openConnection(loc.serverId).use { fs -> RemoteTransfers.delete(fs, entries, progress) }
+                    "Deleted ${plural(entries.size, "item")}"
+                }
+            }
+            loc is Location.Trash -> {
                 val entries = items.mapNotNull { trashEntries[it.path] }
                 runOperation("Deleting") { progress ->
                     Trash.purge(entries, progress)
@@ -1393,6 +1554,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
                 when (target) {
                     is DetailTarget.Disk -> withContext(Dispatchers.IO) { diskContent(File(target.path), forceText) }
                     is DetailTarget.Entry -> entryContent(target, forceText)
+                    is DetailTarget.Remote -> remoteContent(target, forceText)
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -1504,6 +1666,188 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
             if (!cached.exists()) Archives.extractEntry(session.file, session.format, target.entryPath, cached, session.password)
             diskContent(cached, forceText, readOnly = true, entryRows = rows)
         }
+    }
+
+    /** Downloads a file from a network drive into the cache so it can be previewed (read-only). */
+    private suspend fun remoteContent(target: DetailTarget.Remote, forceText: Boolean): DetailContent {
+        val server = serverFor(target.serverId)
+        val entry = withRemote(target.serverId) { it.stat(target.path) } ?: throw IOException("\"${target.name}\" no longer exists")
+        val rows = buildList {
+            add(InfoRow("Type", FileTypes.describe(entry.name, entry.isDirectory)))
+            if (!entry.isDirectory) add(InfoRow("Size", "${Format.size(entry.size)} (${"%,d".format(entry.size)} bytes)"))
+            if (entry.modified > 0) add(InfoRow("Modified", Format.date(entry.modified)))
+            add(InfoRow("Location", "${server.title} › /${RemotePath.parent(entry.path)}"))
+            add(InfoRow("Server", "${server.host} · ${server.protocol.name}"))
+        }
+        val previewable = FileTypes.isPreviewableImage(entry.name) || FileTypes.isText(entry.name) ||
+            FileTypes.kindOf(entry.name) in PREVIEWED_KINDS || forceText
+        if (entry.isDirectory || !previewable || entry.size > PREVIEW_LIMIT) {
+            val note = if (!entry.isDirectory && entry.size > PREVIEW_LIMIT) "Too large to preview. Copy it to the phone to open it." else null
+            return DetailContent.Info(
+                FileInfo(entry.name, entry.isDirectory, FileTypes.describe(entry.name, entry.isDirectory), rows, null, false, note = note),
+            )
+        }
+        val cached = File(previewCache, "${target.key.hashCode().toUInt()}/${entry.name}")
+        val job = currentCoroutineContext().job
+        withRemote(target.serverId) { fs ->
+            // Downloaded again only if the file on the drive has changed since.
+            if (cached.exists() && cached.length() == entry.size && cached.lastModified() == entry.modified) return@withRemote
+            cached.parentFile?.mkdirs()
+            val part = File(cached.path + ".part")
+            try {
+                part.outputStream().use { fs.read(entry.path, it, Progress(isActive = { job.isActive })) }
+            } catch (e: Throwable) {
+                part.delete()
+                throw e
+            }
+            if (!part.renameTo(cached)) throw IOException("Could not keep a copy of \"${entry.name}\" to show")
+            if (entry.modified > 0) cached.setLastModified(entry.modified)
+        }
+        return withContext(Dispatchers.IO) { diskContent(cached, forceText, readOnly = true, entryRows = rows) }
+    }
+
+    // ------------------------------------------------------------ network drives
+
+    /** What the side panel and breadcrumbs call a drive. */
+    fun driveTitle(serverId: String): String = servers.firstOrNull { it.id == serverId }?.title ?: "Network drive"
+
+    private suspend fun serverFor(id: String): RemoteServer =
+        servers.firstOrNull { it.id == id }
+            ?: settingsRepo.networkDrives.first().firstOrNull { it.id == id }
+            ?: throw RemoteException("This network drive is no longer saved")
+
+    /** Connects to a drive and shows its start folder in [p]. A failure is explained, with a way to fix the drive. */
+    fun openServer(server: RemoteServer, p: FolderPane = pane) {
+        val from = p.location
+        viewModelScope.launch {
+            p.loading = true
+            try {
+                val home = withRemote(server.id) { it.home }
+                if (p.location == from) navigate(Location.Remote(server.id, home), p)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: IdentityChangedException) {
+                // The identity dialog is already showing.
+            } catch (e: IOException) {
+                message(e.message ?: "Could not connect to ${server.title}", "Edit") { dialog = BrowserDialog.EditServer(server) }
+            } finally {
+                if (p.location == from) p.loading = false
+            }
+        }
+    }
+
+    /** Saves a new or changed drive. A new address forgets the identity accepted for the old one. */
+    fun saveServer(server: RemoteServer) {
+        val old = servers.firstOrNull { it.id == server.id }
+        val sameServer = old != null && old.protocol == server.protocol && old.host == server.host && old.port == server.port
+        val saved = server.copy(fingerprint = if (sameServer) old.fingerprint else "")
+        viewModelScope.launch {
+            settingsRepo.saveNetworkDrive(saved)
+            if (old == null) openServer(saved)
+            else if (panes.any { (it.location as? Location.Remote)?.serverId == saved.id }) loadAll()
+        }
+    }
+
+    /** Forgets a drive. Tabs that showed it go back to the home page. */
+    fun removeServer(server: RemoteServer) {
+        viewModelScope.launch { settingsRepo.removeNetworkDrive(server.id) }
+        disconnect(server.id)
+        for (p in panes) {
+            val onDrive = { loc: Location -> (loc as? Location.Remote)?.serverId == server.id }
+            p.tabs = p.tabs.map { if (it.id != p.activeTabId && onDrive(it.location)) it.copy(location = Location.Home) else it }
+            if (onDrive(p.location)) navigate(Location.Home, p)
+        }
+        if ((clipboard as? Clipboard.Remote)?.serverId == server.id) clipboard = null
+        persistTabs()
+        message("Removed ${server.title}")
+    }
+
+    /** Accepts a drive's new host key or certificate, after the user has been warned, and tries again. */
+    fun trustIdentity(server: RemoteServer, fingerprint: String) {
+        servers = servers.map { if (it.id == server.id) it.copy(fingerprint = fingerprint) else it }
+        disconnect(server.id)
+        viewModelScope.launch {
+            settingsRepo.setDriveFingerprint(server.id, fingerprint)
+            if (panes.any { (it.location as? Location.Remote)?.serverId == server.id }) loadAll() else openServer(server.copy(fingerprint = fingerprint))
+        }
+    }
+
+    /** Tries the settings in the drive dialog: null when they work, else what went wrong. */
+    suspend fun testServer(server: RemoteServer): String? = withContext(Dispatchers.IO) {
+        try {
+            RemoteFs.open(server).use { fs -> fs.list(fs.home) }
+            null
+        } catch (e: IOException) {
+            e.message ?: "Could not connect"
+        }
+    }
+
+    private suspend fun listRemote(loc: Location.Remote): List<FileItem> {
+        val showHidden = settings.showHidden
+        return withRemote(loc.serverId) { fs -> fs.list(loc.path) }
+            .filter { showHidden || !it.name.startsWith(".") }
+            .map { FileItem(it.name, it.path, it.isDirectory, it.size, it.modified) }
+    }
+
+    private fun FileItem.toEntry() = RemoteEntry(name, path, isDirectory, size, modified)
+
+    /**
+     * Runs [block] on the drive's open connection, connecting first when there is none. A
+     * connection that has gone stale (the server dropped it, the phone changed networks) is
+     * replaced and [block] tried once more.
+     */
+    private suspend fun <T> withRemote(serverId: String, block: (RemoteFs) -> T): T {
+        val server = serverFor(serverId)
+        val connection = connections.getOrPut(serverId) { Connection() }
+        return connection.lock.withLock {
+            withContext(Dispatchers.IO) {
+                connection.fs?.let { fs ->
+                    try {
+                        return@withContext block(fs)
+                    } catch (_: RemoteException) {
+                        runCatching { fs.close() }
+                        connection.fs = null
+                    }
+                }
+                connect(server).also { connection.fs = it }.let(block)
+            }
+        }
+    }
+
+    /** A connection of its own for a long transfer, so browsing the drive meanwhile is not held up. Close it after use. */
+    private suspend fun openConnection(serverId: String): RemoteFs = withContext(Dispatchers.IO) { connect(serverFor(serverId)) }
+
+    /** Connects to [server], remembering its identity the first time and asking the user about a changed one. */
+    private suspend fun connect(server: RemoteServer): RemoteFs {
+        val fs = try {
+            RemoteFs.open(server)
+        } catch (e: IdentityChangedException) {
+            withContext(Dispatchers.Main) { dialog = BrowserDialog.IdentityChanged(server, e.newFingerprint) }
+            throw e
+        }
+        if (server.fingerprint.isEmpty() && fs.fingerprint.isNotEmpty()) {
+            withContext(Dispatchers.Main) { servers = servers.map { if (it.id == server.id) it.copy(fingerprint = fs.fingerprint) else it } }
+            settingsRepo.setDriveFingerprint(server.id, fs.fingerprint)
+        }
+        return fs
+    }
+
+    /** Closes a drive's open connection, if it has one. */
+    private fun disconnect(serverId: String) {
+        val connection = connections.remove(serverId) ?: return
+        viewModelScope.launch(Dispatchers.IO) {
+            connection.lock.withLock {
+                runCatching { connection.fs?.close() }
+                connection.fs = null
+            }
+        }
+    }
+
+    override fun onCleared() {
+        // Logging off talks to the server, which is not allowed on the main thread.
+        val open = connections.values.mapNotNull { it.fs }
+        connections.clear()
+        if (open.isNotEmpty()) Thread { open.forEach { runCatching { it.close() } } }.start()
     }
 
     // ------------------------------------------------------------ messages

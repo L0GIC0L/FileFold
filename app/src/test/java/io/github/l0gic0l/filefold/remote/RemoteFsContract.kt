@@ -119,6 +119,18 @@ abstract class RemoteFsContract {
     }
 
     @Test
+    fun `a download cancelled part way through stops as a cancel`() = connected { fs ->
+        fs.writeText("$base/big.txt", "x".repeat(300_000))
+        val dest = tmp.newFolder("dest")
+        // Still wanted while the transfer starts, then cancelled after the first chunk arrives.
+        var checks = 0
+        assertThrows(CancellationException::class.java) {
+            RemoteTransfers.download(fs, listOf(fs.stat("$base/big.txt")!!), dest, Progress(isActive = { checks++ < 3 }))
+        }
+        assertEquals(emptyList<String>(), dest.list()!!.toList())
+    }
+
+    @Test
     fun `a wrong password is refused in plain words`() {
         val error = assertThrows(RemoteException::class.java) { RemoteFs.open(server().copy(password = "not-the-password")).close() }
         assertTrue(error.message, error.message!!.contains("not accepted"))

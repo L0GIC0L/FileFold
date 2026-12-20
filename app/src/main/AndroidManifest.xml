@@ -9,6 +9,8 @@
 
     <!-- Lets "Install" on an APK hand it to Android's installer, which still asks the user each time. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- Network drives (SMB, SFTP, FTP). -->
+    <uses-permission android:name="android.permission.INTERNET" />
 
     <!-- Lets Settings show which app opens folders, archives and text by default. -->
     <queries>

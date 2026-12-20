@@ -139,6 +139,8 @@ fun BrowserDialogs(vm: BrowserViewModel) {
             confirmButton = { TextButton(onClick = { vm.runAutoSort(d.plan); close() }) { Text("Sort") } },
             dismissButton = { TextButton(onClick = close) { Text("Cancel") } },
         )
+        is BrowserDialog.EditServer -> EditServerDialog(vm, d.server, close)
+        is BrowserDialog.IdentityChanged -> IdentityChangedDialog(vm, d, close)
         is BrowserDialog.UnsavedChanges -> AlertDialog(
             onDismissRequest = close,
             title = { Text("Save changes?") },
@@ -167,11 +169,12 @@ private fun DeleteDialog(vm: BrowserViewModel, dialog: BrowserDialog.Delete, clo
         title = { Text(if (forGood) "Delete $what for good?" else "Move $what to the trash?") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                val final = if (vm.location is Location.Remote) "Network drives have no trash, so this cannot be undone." else "This cannot be undone."
                 Text(
                     when {
                         !forGood -> "You can restore ${if (single != null) "it" else "them"} from the trash for ${Trash.KEEP_DAYS} days."
-                        dialog.items.any { it.isDirectory } -> "This cannot be undone. Folders are deleted with everything inside them."
-                        else -> "This cannot be undone."
+                        dialog.items.any { it.isDirectory } -> "$final Folders are deleted with everything inside them."
+                        else -> final
                     },
                 )
                 if (toTrash) {

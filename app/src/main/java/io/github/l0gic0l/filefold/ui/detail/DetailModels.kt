@@ -17,6 +17,12 @@ sealed interface DetailTarget {
         override val name: String get() = entryPath.substringAfterLast('/')
     }
 
+    /** A file on a network drive; it is downloaded to be shown. */
+    data class Remote(val serverId: String, val path: String) : DetailTarget {
+        override val key: String get() = "remote:$serverId$SEPARATOR$path"
+        override val name: String get() = path.substringAfterLast('/')
+    }
+
     companion object {
         private const val SEPARATOR = "!/"
 
@@ -25,6 +31,8 @@ sealed interface DetailTarget {
             key.startsWith("disk:") -> Disk(key.removePrefix("disk:"))
             key.startsWith("entry:") -> key.removePrefix("entry:").split(SEPARATOR, limit = 2)
                 .takeIf { it.size == 2 }?.let { Entry(it[0], it[1]) }
+            key.startsWith("remote:") -> key.removePrefix("remote:").split(SEPARATOR, limit = 2)
+                .takeIf { it.size == 2 }?.let { Remote(it[0], it[1]) }
             else -> null
         }
     }

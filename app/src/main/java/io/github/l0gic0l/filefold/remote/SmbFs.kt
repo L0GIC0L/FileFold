@@ -17,6 +17,7 @@ import com.hierynomus.smbj.share.DiskShare
 import io.github.l0gic0l.filefold.core.Progress
 import io.github.l0gic0l.filefold.core.copyTo
 import java.io.InputStream
+import kotlin.coroutines.cancellation.CancellationException
 import java.io.OutputStream
 import java.util.EnumSet
 import java.util.concurrent.TimeUnit
@@ -62,6 +63,9 @@ internal class SmbFs(private val server: RemoteServer) : RemoteFs {
 
     private fun <T> call(block: () -> T): T = try {
         block()
+    } catch (e: CancellationException) {
+        // A cancelled transfer is not a server problem; let it unwind as a cancel.
+        throw e
     } catch (e: Exception) {
         throw describe(server, e)
     }

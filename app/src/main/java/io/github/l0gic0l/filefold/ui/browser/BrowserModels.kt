@@ -30,12 +30,17 @@ sealed interface Location {
         override val key: String get() = "home:"
     }
 
-    /** The path on disk: the folder itself, or the archive file for a folder inside an archive. Empty for the trash. */
+    /** A folder on a saved network drive. [path] is relative to the drive's top, "" for the top. */
+    data class Remote(val serverId: String, val path: String) : Location {
+        override val key: String get() = "remote:$serverId!/$path"
+    }
+
+    /** The path on disk: the folder itself, or the archive file for a folder inside an archive. Empty for the trash, home and drives. */
     val diskPath: String
         get() = when (this) {
             is Disk -> path
             is InArchive -> archivePath
-            Trash, Home -> ""
+            Trash, Home, is Remote -> ""
         }
 
     /** True when this location lies somewhere inside [other], at any depth. */
@@ -44,6 +49,8 @@ sealed interface Location {
         is InArchive -> this is InArchive && archivePath == other.archivePath && dir != other.dir &&
             (other.dir.isEmpty() || dir.startsWith(other.dir + "/"))
         Trash, Home -> false
+        is Remote -> this is Remote && serverId == other.serverId && path != other.path &&
+            io.github.l0gic0l.filefold.remote.RemotePath.isWithin(path, other.path)
     }
 
     /** A string form for saving open tabs, read back by [decode]. */
@@ -52,6 +59,7 @@ sealed interface Location {
         is InArchive -> "a:$archivePath!/$dir"
         Trash -> "t:"
         Home -> "h:"
+        is Remote -> "r:$serverId!/$path"
     }
 
     companion object {
@@ -61,6 +69,8 @@ sealed interface Location {
                 .takeIf { it.size == 2 }?.let { InArchive(it[0], it[1]) }
             value == "t:" -> Trash
             value == "h:" -> Home
+            value.startsWith("r:") -> value.removePrefix("r:").split("!/", limit = 2)
+                .takeIf { it.size == 2 && it[0].isNotEmpty() }?.let { Remote(it[0], it[1]) }
             else -> null
         }
     }
@@ -93,6 +103,11 @@ sealed interface Clipboard {
 
     data class Files(val files: List<File>, val cut: Boolean) : Clipboard {
         override val count: Int get() = files.size
+    }
+
+    /** Items on a network drive, waiting to be downloaded, or moved or copied to another folder. */
+    data class Remote(val serverId: String, val entries: List<io.github.l0gic0l.filefold.remote.RemoteEntry>, val cut: Boolean) : Clipboard {
+        override val count: Int get() = entries.size
     }
 
     /** Entries copied out of an archive; pasting them extracts them. */
@@ -145,6 +160,12 @@ sealed interface BrowserDialog {
 
     data class AutoSort(val dir: File) : BrowserDialog
     data class AutoSortPreview(val plan: AutoSorter.Plan) : BrowserDialog
+
+    /** Add a network drive (null) or change a saved one. */
+    data class EditServer(val server: io.github.l0gic0l.filefold.remote.RemoteServer?) : BrowserDialog
+
+    /** A drive's server presented a different identity from the one remembered. */
+    data class IdentityChanged(val server: io.github.l0gic0l.filefold.remote.RemoteServer, val newFingerprint: String) : BrowserDialog
 
     /** The open file has unsaved edits and the user is about to leave it. */
     data class UnsavedChanges(val fileName: String, val onSave: () -> Unit, val onDiscard: () -> Unit) : BrowserDialog

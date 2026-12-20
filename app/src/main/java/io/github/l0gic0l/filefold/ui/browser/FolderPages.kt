@@ -234,7 +234,8 @@ private fun FolderPage(vm: BrowserViewModel, p: FolderPane, page: Page, isCurren
                 val onLongClick: (io.github.l0gic0l.filefold.core.FileItem) -> Unit = { if (isCurrent) { vm.focus(p); vm.toggleSelection(it) } }
                 val error = if (isCurrent) p.error else null
                 val searching = isCurrent && p.search?.isActive == true
-                val thumbnails = !inArchive && vm.settings.showThumbnails
+                // Drive files are not on the phone; reading each picture over the network just for a thumbnail would be slow.
+                val thumbnails = !inArchive && location !is Location.Remote && vm.settings.showThumbnails
                 val total = p.sizeViewTotal
                 when {
                     error != null -> ErrorState(error) { vm.focus(p); vm.refresh() }

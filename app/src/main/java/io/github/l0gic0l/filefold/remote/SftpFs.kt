@@ -13,6 +13,7 @@ import com.jcraft.jsch.UserInfo
 import io.github.l0gic0l.filefold.core.Progress
 import io.github.l0gic0l.filefold.core.copyTo
 import java.io.InputStream
+import kotlin.coroutines.cancellation.CancellationException
 import java.io.OutputStream
 import java.security.MessageDigest
 import java.util.Base64
@@ -52,6 +53,9 @@ internal class SftpFs(private val server: RemoteServer) : RemoteFs {
 
     private fun <T> call(block: () -> T): T = try {
         block()
+    } catch (e: CancellationException) {
+        // A cancelled transfer is not a server problem; let it unwind as a cancel.
+        throw e
     } catch (e: Exception) {
         throw describe(server, e)
     }

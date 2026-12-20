@@ -125,7 +125,7 @@ internal fun describe(server: RemoteServer, e: Throwable): RemoteException {
     val message = when {
         chain.any { it is java.net.UnknownHostException } -> "Cannot find \"${server.host}\". Check the address."
         chain.any { it is java.net.ConnectException } || "connection refused" in text ->
-            "${server.host} refused the connection on port ${server.port}. Is ${server.protocol.label} turned on there?"
+            "${server.host} refused the connection on port ${server.port}. Is ${server.protocol.name} turned on there?"
         chain.any { it is java.net.SocketTimeoutException } || "timed out" in text || "timeout" in text ->
             "${server.host} did not answer in time. Check that it is on and on the same network."
         "logon_failure" in text || "auth fail" in text || "login incorrect" in text || "530" in text || "authentication" in text ->

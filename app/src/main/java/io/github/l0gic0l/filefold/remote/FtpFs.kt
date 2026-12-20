@@ -8,6 +8,7 @@ import org.apache.commons.net.ftp.FTPFile
 import org.apache.commons.net.ftp.FTPReply
 import org.apache.commons.net.ftp.FTPSClient
 import java.io.InputStream
+import kotlin.coroutines.cancellation.CancellationException
 import java.io.OutputStream
 import java.security.MessageDigest
 import java.security.cert.CertificateException
@@ -58,6 +59,9 @@ internal class FtpFs(private val server: RemoteServer, secure: Boolean) : Remote
 
     private fun <T> call(block: () -> T): T = try {
         block()
+    } catch (e: CancellationException) {
+        // A cancelled transfer is not a server problem; let it unwind as a cancel.
+        throw e
     } catch (e: Exception) {
         throw describe(server, e)
     }
