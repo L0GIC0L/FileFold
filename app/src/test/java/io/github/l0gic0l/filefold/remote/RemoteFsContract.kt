@@ -1,0 +1,126 @@
+package io.github.l0gic0l.filefold.remote
+
+import io.github.l0gic0l.filefold.core.Progress
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.util.concurrent.CancellationException
+
+/**
+ * What every kind of network drive must do. Each protocol's test runs these against a real
+ * server, in a fresh folder [base] on it.
+ */
+abstract class RemoteFsContract {
+
+    @get:Rule
+    val tmp = TemporaryFolder()
+
+    /** A server account that works. */
+    abstract fun server(): RemoteServer
+
+    /** An empty folder on the server for this test, relative to the drive's top. */
+    open val base: String = "contract-${System.nanoTime()}"
+
+    protected fun connected(server: RemoteServer = server(), block: (RemoteFs) -> Unit) =
+        RemoteFs.open(server).use { fs ->
+            if (fs.stat(base) == null) fs.mkdir(base)
+            block(fs)
+        }
+
+    private fun RemoteFs.writeText(path: String, text: String) = write(path, text.byteInputStream())
+    private fun RemoteFs.readText(path: String) = ByteArrayOutputStream().also { read(path, it) }.toString(Charsets.UTF_8)
+
+    @Test
+    fun `files and folders can be made, listed, read, renamed and deleted`() = connected { fs ->
+        fs.mkdir("$base/docs")
+        fs.writeText("$base/docs/notes.txt", "hello over the network")
+        fs.writeText("$base/top.txt", "top")
+
+        val listed = fs.list(base).associateBy { it.name }
+        assertEquals(setOf("docs", "top.txt"), listed.keys)
+        assertTrue(listed.getValue("docs").isDirectory)
+        assertEquals(3L, listed.getValue("top.txt").size)
+        assertEquals("$base/top.txt", listed.getValue("top.txt").path)
+
+        assertEquals("hello over the network", fs.readText("$base/docs/notes.txt"))
+        val stat = fs.stat("$base/docs/notes.txt")
+        assertNotNull(stat)
+        assertFalse(stat!!.isDirectory)
+        assertEquals(22L, stat.size)
+        assertTrue(fs.stat("$base/docs")!!.isDirectory)
+        assertNull(fs.stat("$base/nothing-here.txt"))
+
+        fs.rename("$base/top.txt", "$base/docs/moved.txt")
+        assertNull(fs.stat("$base/top.txt"))
+        assertEquals("top", fs.readText("$base/docs/moved.txt"))
+
+        // Writing again replaces the file.
+        fs.writeText("$base/docs/moved.txt", "replaced")
+        assertEquals("replaced", fs.readText("$base/docs/moved.txt"))
+
+        fs.delete(fs.stat("$base/docs/moved.txt")!!)
+        assertNull(fs.stat("$base/docs/moved.txt"))
+    }
+
+    @Test
+    fun `whole folders go up and come back the same`() = connected { fs ->
+        val local = tmp.newFolder("album")
+        File(local, "a.txt").writeText("alpha")
+        File(local, "deep/er").mkdirs()
+        File(local, "deep/er/b.bin").writeBytes(ByteArray(200_000) { (it % 251).toByte() })
+
+        val uploaded = RemoteTransfers.upload(fs, listOf(local), base, Progress())
+        assertEquals(listOf("$base/album"), uploaded)
+        // Uploading again picks a new name rather than overwriting.
+        assertEquals(listOf("$base/album (1)"), RemoteTransfers.upload(fs, listOf(local), base, Progress()))
+        assertEquals(200_005L, RemoteTransfers.totalSize(fs, listOf(fs.stat("$base/album")!!)))
+
+        val back = tmp.newFolder("back")
+        val downloaded = RemoteTransfers.download(fs, listOf(fs.stat("$base/album")!!), back, Progress())
+        assertEquals(listOf(File(back, "album")), downloaded)
+        assertEquals("alpha", File(back, "album/a.txt").readText())
+        assertTrue(File(local, "deep/er/b.bin").readBytes().contentEquals(File(back, "album/deep/er/b.bin").readBytes()))
+
+        RemoteTransfers.delete(fs, listOf(fs.stat("$base/album")!!, fs.stat("$base/album (1)")!!), Progress())
+        assertEquals(emptyList<RemoteEntry>(), fs.list(base))
+    }
+
+    @Test
+    fun `moving within the drive keeps names unique and refuses a folder into itself`() = connected { fs ->
+        fs.mkdir("$base/src")
+        fs.mkdir("$base/dest")
+        fs.writeText("$base/src/a.txt", "1")
+        fs.writeText("$base/dest/a.txt", "2")
+
+        val moved = RemoteTransfers.move(fs, listOf(fs.stat("$base/src/a.txt")!!), "$base/dest", Progress())
+        assertEquals(listOf("$base/dest/a (1).txt"), moved)
+        assertEquals("1", fs.readText("$base/dest/a (1).txt"))
+        assertThrows(java.io.IOException::class.java) {
+            RemoteTransfers.move(fs, listOf(fs.stat("$base/src")!!), "$base/src", Progress())
+        }
+    }
+
+    @Test
+    fun `a cancelled download leaves no partial file`() = connected { fs ->
+        fs.writeText("$base/big.txt", "x".repeat(300_000))
+        val dest = tmp.newFolder("dest")
+        assertThrows(CancellationException::class.java) {
+            RemoteTransfers.download(fs, listOf(fs.stat("$base/big.txt")!!), dest, Progress(isActive = { false }))
+        }
+        assertEquals(emptyList<String>(), dest.list()!!.toList())
+    }
+
+    @Test
+    fun `a wrong password is refused in plain words`() {
+        val error = assertThrows(RemoteException::class.java) { RemoteFs.open(server().copy(password = "not-the-password")).close() }
+        assertTrue(error.message, error.message!!.contains("not accepted"))
+    }
+}

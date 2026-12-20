@@ -64,6 +64,8 @@ android {
     packaging {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1,DEPENDENCIES,LICENSE*,NOTICE*}"
+            // Bouncy Castle and JSch ship Java 9+ variants of some classes; Android uses the base ones.
+            excludes += "/META-INF/versions/**"
         }
     }
 }
@@ -97,5 +99,13 @@ dependencies {
     // Google's Material colour maths (Kotlin port): tonal palettes and harmonised colours.
     implementation(libs.material.color.utilities)
 
+    // Network drives: SMB 2/3 (Windows shares and NAS boxes), SFTP over SSH, and FTP/FTPS.
+    implementation(libs.smbj)
+    implementation(libs.jsch)
+    implementation(libs.commons.net)
+
     testImplementation(libs.junit)
+    // Real SFTP and FTP servers run inside the tests, so the network code is tested end to end.
+    testImplementation(libs.sshd.sftp)
+    testImplementation(libs.ftpserver.core)
 }

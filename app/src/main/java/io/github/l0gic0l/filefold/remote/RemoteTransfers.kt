@@ -1,0 +1,138 @@
+package io.github.l0gic0l.filefold.remote
+
+import io.github.l0gic0l.filefold.core.FileOps
+import io.github.l0gic0l.filefold.core.Progress
+import java.io.File
+import java.io.IOException
+import java.nio.file.Files
+
+/** Copying between the phone and a network drive, and work on whole folders of a drive. */
+object RemoteTransfers {
+
+    /** Bytes in [entries], descending into folders. */
+    fun totalSize(fs: RemoteFs, entries: List<RemoteEntry>, progress: Progress = Progress.None): Long {
+        var total = 0L
+        for (entry in entries) {
+            progress.ensureActive()
+            total += if (entry.isDirectory) totalSize(fs, fs.list(entry.path), progress) else entry.size
+        }
+        return total
+    }
+
+    /** Copies [entries] from the drive into [destDir], never overwriting. Returns what was created there. */
+    fun download(fs: RemoteFs, entries: List<RemoteEntry>, destDir: File, progress: Progress): List<File> {
+        if (!destDir.isDirectory) throw IOException("Destination folder no longer exists")
+        progress.total = totalSize(fs, entries, progress)
+        return entries.map { entry ->
+            val target = FileOps.uniqueTarget(destDir, entry.name)
+            downloadInto(fs, entry, target, progress)
+            target
+        }
+    }
+
+    private fun downloadInto(fs: RemoteFs, entry: RemoteEntry, target: File, progress: Progress) {
+        progress.ensureActive()
+        if (entry.isDirectory) {
+            if (!target.mkdirs() && !target.isDirectory) throw IOException("Could not create \"${target.name}\"")
+            for (child in fs.list(entry.path)) downloadInto(fs, child, File(target, child.name), progress)
+        } else {
+            progress.start(entry.name)
+            try {
+                target.outputStream().use { fs.read(entry.path, it, progress) }
+            } catch (e: Throwable) {
+                // Never leave half a file behind after a failure or a cancel.
+                target.delete()
+                throw e
+            }
+        }
+        if (entry.modified > 0) target.setLastModified(entry.modified)
+    }
+
+    /** Copies [files] from the phone into the drive folder [destDir], never overwriting. Returns the new paths. */
+    fun upload(fs: RemoteFs, files: List<File>, destDir: String, progress: Progress): List<String> {
+        progress.total = FileOps.totalSize(files, progress)
+        return files.map { file ->
+            if (!file.exists()) throw IOException("\"${file.name}\" no longer exists")
+            val target = uniquePath(fs, destDir, file.name)
+            uploadInto(fs, file, target, progress)
+            target
+        }
+    }
+
+    private fun uploadInto(fs: RemoteFs, file: File, target: String, progress: Progress) {
+        progress.ensureActive()
+        if (Files.isSymbolicLink(file.toPath())) return
+        if (file.isDirectory) {
+            fs.mkdir(target)
+            for (child in file.listFiles().orEmpty()) uploadInto(fs, child, RemotePath.join(target, child.name), progress)
+        } else {
+            progress.start(file.name)
+            try {
+                file.inputStream().use { fs.write(target, it, progress) }
+            } catch (e: Throwable) {
+                runCatching { fs.delete(RemoteEntry(file.name, target, isDirectory = false, size = 0, modified = 0)) }
+                throw e
+            }
+        }
+    }
+
+    /** A name in [dir] that is free: "report.pdf", else "report (1).pdf", "report (2).pdf"… */
+    fun uniquePath(fs: RemoteFs, dir: String, name: String): String {
+        var candidate = RemotePath.join(dir, name)
+        if (fs.stat(candidate) == null) return candidate
+        val lower = name.lowercase()
+        val compound = listOf(".tar.gz", ".tar.bz2", ".tar.xz").firstOrNull { lower.endsWith(it) && lower.length > it.length }
+        val dot = if (compound != null) name.length - compound.length else name.lastIndexOf('.')
+        val (stem, ext) = if (dot > 0) name.substring(0, dot) to name.substring(dot) else name to ""
+        var counter = 1
+        while (fs.stat(candidate) != null) {
+            candidate = RemotePath.join(dir, "$stem ($counter)$ext")
+            counter++
+        }
+        return candidate
+    }
+
+    /** Deletes files and folders from the drive, folders with everything inside them. */
+    fun delete(fs: RemoteFs, entries: List<RemoteEntry>, progress: Progress) {
+        for (entry in entries) {
+            progress.start(entry.name)
+            deleteRecursively(fs, entry, progress)
+        }
+    }
+
+    private fun deleteRecursively(fs: RemoteFs, entry: RemoteEntry, progress: Progress) {
+        progress.ensureActive()
+        if (entry.isDirectory) for (child in fs.list(entry.path)) deleteRecursively(fs, child, progress)
+        fs.delete(entry)
+    }
+
+    /**
+     * Moves [entries] into [destDir] on the same drive. Moving a folder into itself is refused,
+     * and names already taken get a number. Returns the new paths.
+     */
+    fun move(fs: RemoteFs, entries: List<RemoteEntry>, destDir: String, progress: Progress): List<String> = entries.map { entry ->
+        progress.ensureActive()
+        progress.start(entry.name)
+        if (entry.isDirectory && RemotePath.isWithin(destDir, entry.path)) throw IOException("Cannot put \"${entry.name}\" inside itself")
+        if (RemotePath.parent(entry.path) == RemotePath.normalize(destDir)) return@map entry.path
+        val target = uniquePath(fs, destDir, entry.name)
+        fs.rename(entry.path, target)
+        target
+    }
+
+    /**
+     * Copies [entries] from one drive (or one place on it) to another, through a temporary
+     * folder on the phone. Returns the new paths.
+     */
+    fun copyBetween(
+        from: RemoteFs, entries: List<RemoteEntry>, to: RemoteFs, destDir: String, tempDir: File, progress: Progress,
+    ): List<String> {
+        val staging = File(tempDir, "transfer-${System.nanoTime()}").apply { mkdirs() }
+        try {
+            val local = download(from, entries, staging, progress)
+            return upload(to, local, destDir, progress)
+        } finally {
+            staging.deleteRecursively()
+        }
+    }
+}
