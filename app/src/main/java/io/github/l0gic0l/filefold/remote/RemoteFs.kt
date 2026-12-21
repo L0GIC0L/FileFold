@@ -100,6 +100,12 @@ interface RemoteFs : Closeable {
     /** Asks the server for a sign of life, to tell a lost connection from a request it refused. */
     fun isAlive(): Boolean
 
+    /**
+     * Cuts the connection at once, without telling the server. For use from another thread, to
+     * free a transfer stuck on a network that has gone; [close] is still needed afterwards.
+     */
+    fun abort()
+
     fun mkdir(path: String)
 
     /** Removes a file, or an empty folder. */
@@ -140,6 +146,9 @@ private val LOST = listOf(
     "end of io stream", "inputstream is closed", "already been closed", "transportexception", "connectionclosedexception",
 )
 
+internal fun connectionLost(server: RemoteServer, cause: Throwable) =
+    UnreachableException("The connection to ${server.host} was lost.", cause)
+
 /** Turns a low-level failure into a [RemoteException] whose message can be shown as it is. */
 internal fun describe(server: RemoteServer, e: Throwable): RemoteException {
     if (e is RemoteException) return e
@@ -161,7 +170,7 @@ internal fun describe(server: RemoteServer, e: Throwable): RemoteException {
         "bad_network_name" in text -> RemoteException("There is no shared folder called \"${server.share}\" on ${server.host}.", e)
         "access_denied" in text || "permission denied" in text -> RemoteException("The server did not allow that.", e)
         chain.any { it is java.net.SocketException || it is java.io.EOFException } || LOST.any { it in text } ->
-            unreachable("The connection to ${server.host} was lost.")
+            connectionLost(server, e)
         else -> RemoteException(e.message?.takeIf { it.isNotBlank() } ?: "Could not reach ${server.host}.", e)
     }
 }

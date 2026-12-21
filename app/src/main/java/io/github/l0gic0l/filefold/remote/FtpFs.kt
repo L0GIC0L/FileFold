@@ -10,6 +10,7 @@ import org.apache.commons.net.ftp.FTPSClient
 import java.io.InputStream
 import kotlin.coroutines.cancellation.CancellationException
 import java.io.OutputStream
+import java.net.Socket
 import java.security.MessageDigest
 import java.security.cert.CertificateException
 import java.security.cert.X509Certificate
@@ -21,7 +22,20 @@ import javax.net.ssl.X509TrustManager
 internal class FtpFs(private val server: RemoteServer, secure: Boolean) : RemoteFs {
 
     private val pin = CertificatePin(server.fingerprint)
-    private val client: FTPClient = if (secure) FTPSClient(false).apply { trustManager = pin } else FTPClient()
+
+    /** The connection carrying the file being transferred; FTP uses a new one for each. */
+    @Volatile
+    private var data: Socket? = null
+    private val control = TrackedSockets(TIMEOUT_MS)
+    private val client: FTPClient = if (secure) {
+        object : FTPSClient(false) {
+            override fun _openDataConnection_(command: String?, arg: String?): Socket? = super._openDataConnection_(command, arg).also { data = it }
+        }.apply { trustManager = pin }
+    } else {
+        object : FTPClient() {
+            override fun _openDataConnection_(command: String?, arg: String?): Socket? = super._openDataConnection_(command, arg).also { data = it }
+        }
+    }
     private val useMlsd: Boolean
 
     override val home: String
@@ -29,6 +43,7 @@ internal class FtpFs(private val server: RemoteServer, secure: Boolean) : Remote
 
     init {
         try {
+            client.setSocketFactory(control)
             client.connectTimeout = TIMEOUT_MS
             client.setDefaultTimeout(TIMEOUT_MS)
             client.setDataTimeout(Duration.ofMillis(TIMEOUT_MS.toLong()))
@@ -96,6 +111,12 @@ internal class FtpFs(private val server: RemoteServer, secure: Boolean) : Remote
             // Servers without MLST: look the name up in its folder's listing.
             list(RemotePath.parent(normal)).firstOrNull { it.name == RemotePath.name(normal) }
         }
+    }
+
+    override fun abort() {
+        // The control connection first: with it gone, nothing waits for the server's reply about the file.
+        control.abort()
+        runCatching { data?.close() }
     }
 
     override fun isAlive(): Boolean = runCatching { client.sendNoOp() }.getOrDefault(false)

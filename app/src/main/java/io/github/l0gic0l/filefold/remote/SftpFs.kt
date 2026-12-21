@@ -7,6 +7,7 @@ import com.jcraft.jsch.JSchChangedHostKeyException
 import com.jcraft.jsch.Session
 import com.jcraft.jsch.SftpATTRS
 import com.jcraft.jsch.SftpException
+import com.jcraft.jsch.SocketFactory
 import com.jcraft.jsch.UIKeyboardInteractive
 import com.jcraft.jsch.UserInfo
 import io.github.l0gic0l.filefold.core.Progress
@@ -14,6 +15,7 @@ import io.github.l0gic0l.filefold.core.copyTo
 import java.io.InputStream
 import kotlin.coroutines.cancellation.CancellationException
 import java.io.OutputStream
+import java.net.Socket
 import java.security.MessageDigest
 import java.util.Base64
 
@@ -21,6 +23,7 @@ import java.util.Base64
 internal class SftpFs(private val server: RemoteServer) : RemoteFs {
 
     private val keys = HostKeyCheck(server.fingerprint, server.password)
+    private val sockets = TrackedSockets(TIMEOUT_MS)
     private val session: Session
     private val sftp: ChannelSftp
 
@@ -32,6 +35,11 @@ internal class SftpFs(private val server: RemoteServer) : RemoteFs {
             val jsch = SshKeys.newJSch()
             jsch.hostKeyRepository = keys
             session = jsch.getSession(server.user.ifBlank { "anonymous" }, server.host, server.port)
+            session.setSocketFactory(object : SocketFactory {
+                override fun createSocket(host: String, port: Int): Socket = sockets.createSocket(host, port)
+                override fun getInputStream(socket: Socket): InputStream = socket.getInputStream()
+                override fun getOutputStream(socket: Socket): OutputStream = socket.getOutputStream()
+            })
             val withKey = server.privateKey.isNotBlank()
             if (withKey) {
                 val info = SshKeys.inspect(server.privateKey, server.passphrase)
@@ -73,7 +81,18 @@ internal class SftpFs(private val server: RemoteServer) : RemoteFs {
         // A cancelled transfer is not a server problem; let it unwind as a cancel.
         throw e
     } catch (e: Exception) {
-        throw describe(server, e)
+        throw explain(e)
+    }
+
+    /**
+     * Depending on the moment the connection goes, JSch may say no more than "error" or "4: ", so
+     * whether it is still there decides, not the words.
+     */
+    private fun explain(e: Exception): RemoteException {
+        val described = describe(server, e)
+        val vague = e.message.isNullOrBlank() || e.message == "error"
+        val lost = described !is UnreachableException && (!session.isConnected || (vague && !isAlive()))
+        return if (lost) connectionLost(server, e) else described
     }
 
     private fun entry(path: String, attrs: SftpATTRS): RemoteEntry {
@@ -97,8 +116,10 @@ internal class SftpFs(private val server: RemoteServer) : RemoteFs {
     override fun stat(path: String): RemoteEntry? = try {
         entry(path, sftp.stat(abs(path)))
     } catch (e: SftpException) {
-        if (e.id == ChannelSftp.SSH_FX_NO_SUCH_FILE) null else throw describe(server, e)
+        if (e.id == ChannelSftp.SSH_FX_NO_SUCH_FILE) null else throw explain(e)
     }
+
+    override fun abort() = sockets.abort()
 
     override fun isAlive(): Boolean = session.isConnected && runCatching { sftp.stat("/") }.isSuccess
 

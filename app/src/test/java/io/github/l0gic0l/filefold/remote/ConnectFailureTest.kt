@@ -117,6 +117,7 @@ class ConnectFailureTest {
         override fun read(path: String, out: java.io.OutputStream, progress: Progress, offset: Long) = gone()
         override fun write(path: String, input: java.io.InputStream, progress: Progress, offset: Long) = gone()
         override fun isAlive() = false
+        override fun abort() = Unit
         override fun mkdir(path: String) = gone()
         override fun delete(entry: RemoteEntry) = gone()
         override fun rename(from: String, to: String) = gone()

@@ -275,4 +275,41 @@ abstract class RemoteFsContract {
         assertEquals("long", File(dest, long).readText())
         assertEquals(3, dest.list()!!.size)
     }
+
+    @Test
+    fun `a transfer can be cut off from another thread`() = connected { fs ->
+        fs.write("$base/big.bin", bigFile("big.bin").inputStream())
+        val other = RemoteFs.open(server())
+        val out = object : ByteArrayOutputStream() {
+            override fun write(b: ByteArray, off: Int, len: Int) {
+                super.write(b, off, len)
+                Thread { other.abort() }.apply { start() }.join(5_000)
+            }
+        }
+        val error = runCatching { other.read("$base/big.bin", out) }.exceptionOrNull()
+        assertTrue("$error", error is UnreachableException)
+        assertFalse(other.isAlive())
+        other.close()
+    }
+
+    /** False for FTP, whose files travel over connections of their own, past the proxy. */
+    open val oneConnection = true
+
+    @Test
+    fun `an upload into a network that silently vanished is resumed, not left hanging`() = connected { fs ->
+        org.junit.Assume.assumeTrue(oneConnection)
+        val local = File(tmp.root, "huge.bin").apply { writeBytes(java.util.Random(7).run { ByteArray(24_000_000).also(::nextBytes) }) }
+        StallingProxy(server().port, stallAfter = 2_000_000).use { proxy ->
+            val progress = Progress()
+            var connections = 0
+            ReconnectingFs(progress, firstWaitMs = 10, stalledAfterMs = 1_500) {
+                connections++
+                RemoteFs.open(server().copy(port = proxy.port))
+            }.use { it.write("$base/huge.bin", local.inputStream(), progress) }
+            assertEquals(2, connections)
+            assertEquals(24_000_000L, progress.done)
+        }
+        val out = ByteArrayOutputStream().also { fs.read("$base/huge.bin", it) }
+        assertTrue(local.readBytes().contentEquals(out.toByteArray()))
+    }
 }

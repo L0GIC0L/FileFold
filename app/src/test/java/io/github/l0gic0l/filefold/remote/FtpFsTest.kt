@@ -16,6 +16,8 @@ import java.nio.file.Files
 /** FTP against a real FTP server (Apache FtpServer) running inside the test, storing files on disk. */
 class FtpFsTest : RemoteFsContract() {
 
+    override val oneConnection = false
+
     private lateinit var ftp: FtpServer
     private var port = 0
 

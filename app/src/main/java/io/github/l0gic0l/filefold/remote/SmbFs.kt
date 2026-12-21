@@ -25,11 +25,13 @@ import java.util.concurrent.TimeUnit
 /** A shared folder on a Windows PC or NAS, over SMB 2 or 3 (smbj). */
 internal class SmbFs(private val server: RemoteServer) : RemoteFs {
 
+    private val sockets = TrackedSockets(CONNECT_TIMEOUT_MS)
     private val client = SMBClient(
         SmbConfig.builder()
             // Each request gives up after 30 s. No socket read timeout: smbj reads on a background
             // thread, and one would close the connection whenever it sat idle that long.
             .withTimeout(30, TimeUnit.SECONDS)
+            .withSocketFactory(sockets)
             // Android's own crypto lacks MD4, which the NTLM login needs; Bouncy Castle has it.
             .withSecurityProvider(BCSecurityProvider())
             .build(),
@@ -105,6 +107,8 @@ internal class SmbFs(private val server: RemoteServer) : RemoteFs {
         }
     }
 
+    override fun abort() = sockets.abort()
+
     override fun isAlive(): Boolean = connection.isConnected && runCatching { share.folderExists("") }.getOrDefault(false)
 
     override fun read(path: String, out: OutputStream, progress: Progress, offset: Long) = call {
@@ -148,5 +152,9 @@ internal class SmbFs(private val server: RemoteServer) : RemoteFs {
         runCatching { session.close() }
         runCatching { connection.close() }
         runCatching { client.close() }
+    }
+
+    private companion object {
+        const val CONNECT_TIMEOUT_MS = 10_000
     }
 }
