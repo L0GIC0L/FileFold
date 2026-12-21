@@ -11,8 +11,8 @@ Android 17 (API 37) and runs on Android 11 (API 30) and newer.
 - How full each storage volume is, with a shortcut to its storage usage.
 - Categories: every image, video, audio file, document, archive or app on
   internal storage in one tap, plus Downloads and large files.
-- The standard folders, your favourites and the trash, and the files that
-  changed in the last week.
+- The standard folders, your favourites and the trash, your network drives,
+  and the files that changed in the last week.
 
 **Split view and tabs**
 - Two folders side by side (one above the other on a folded phone in
@@ -26,6 +26,33 @@ Android 17 (API 37) and runs on Android 11 (API 30) and newer.
 - The side you last touched is the one the top bar, menu and keyboard act on;
   it has a coloured outline. Back moves up a folder on that side.
 - Tabs and split view are restored when you open the app again.
+
+**Network drives**
+- Shared folders on a NAS, a PC or a server, over **SMB** (Windows file
+  sharing, SMB 2 and 3), **SFTP** (SSH), **FTP** and **FTPS** (FTP over TLS).
+- Add one with **Add** under *Network drives* in the side panel or on the home
+  page: the address, the shared folder (SMB), the user name and password, and
+  optionally a domain, a start folder and a name. **Test connection** tries
+  the settings before you save them. Leave the user name empty for a guest
+  (SMB) or anonymous (FTP) login.
+- A drive works like any other folder: tabs, split view, sorting and a filter
+  for the open folder. **Copy** and **Move** work both ways between the phone
+  and a drive, and between drives; a move within one drive is a rename on the
+  server, so nothing is sent over the network. Rename, new folder and delete
+  work too. Drives have no trash, and the delete dialog says so.
+- Tap a file to view it: it is downloaded (up to 64 MB) and shown read-only in
+  the same viewers as files on the phone.
+- Passwords are encrypted with a key kept in the Android Keystore, which never
+  leaves the phone.
+- **Server identity:** the first time FileFold reaches an SFTP or FTPS server
+  it remembers the server's host key or certificate. If a different one turns
+  up later, FileFold stops before sending your password and shows the new
+  fingerprint, so you can tell a reinstalled server from someone
+  intercepting the connection.
+- The connection stays open while you browse, and one that was dropped (the
+  server restarted, the phone changed networks) is replaced by itself.
+- Edit or remove a drive with the pencil next to it in the side panel, or
+  **Edit drive…** in its menu.
 
 **Browsing**
 - List and grid views, with thumbnails for photos and videos.
@@ -216,9 +243,19 @@ Android 11 and newer.
 
 ```sh
 ./gradlew assembleDebug          # app/build/outputs/apk/debug/app-debug.apk
-./gradlew testDebugUnitTest      # unit tests for the file, archive, sort and text code
+./gradlew testDebugUnitTest      # unit tests for the file, archive, sort, text and network drive code
 ./gradlew installDebug           # build and install on a connected device
 ```
+
+The SFTP, FTP and FTPS tests start real servers inside the test run. SMB has
+no server that runs in Java, so its tests run only against a real share named
+by an environment variable, and are skipped otherwise:
+
+```sh
+FILEFOLD_SMB_TEST=192.168.1.20:445:share:user:password ./gradlew testDebugUnitTest
+```
+
+They work in a folder of their own and remove it afterwards.
 
 Every push to GitHub runs the tests and builds the optimised release APK. It is
 attached to the run as the **FileFold-apk** artifact, so you can install it
@@ -240,7 +277,9 @@ app/src/main/java/io/github/l0gic0l/filefold/
 ├── core/       File operations, sorting, search, trash, batch rename, checksums, auto-sort,
 │               text encoding. Plain Kotlin, unit tested.
 ├── archive/    Archive formats, reading/writing/extracting, and the in-archive folder tree.
-├── data/       Saved settings (DataStore).
+├── data/       Saved settings (DataStore) and the Keystore encryption for drive passwords.
+├── remote/     Network drives: SMB (smbj), SFTP (JSch) and FTP/FTPS (Commons Net) behind one
+│               interface, plus copying between the phone and a drive.
 ├── util/       Formatting, storage volumes, handing files to other apps.
 └── ui/
     ├── FileFoldApp.kt   Adaptive layout: panes, drawer or rail, hinge handling.
@@ -266,6 +305,14 @@ archive work uses Apache Commons Compress, XZ for Java, and junrar.
   WAV and similar). Other formats open in another app.
 - Password-protected PDFs open in another app.
 - A search stops at 2,000 matches and asks you to narrow it down.
+- On a network drive, files open read-only; copy one to the phone to edit it.
+  Search there filters the open folder rather than searching every folder
+  below it, which would take too long over the network, and pictures show
+  icons rather than thumbnails.
+- SMB 1 is not supported, only SMB 2 and 3. Very old NAS boxes that offer
+  only SMB 1 can usually be switched to SMB 2 in their settings.
+- SFTP signs in with a password; SSH keys are not supported yet. SMB signs
+  in with a user name and password, not Kerberos.
 
 ## Licence
 
