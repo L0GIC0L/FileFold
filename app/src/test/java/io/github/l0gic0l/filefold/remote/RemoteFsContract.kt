@@ -312,4 +312,19 @@ abstract class RemoteFsContract {
         val out = ByteArrayOutputStream().also { fs.read("$base/huge.bin", it) }
         assertTrue(local.readBytes().contentEquals(out.toByteArray()))
     }
+
+    @Test
+    fun `cancelling an upload stuck on a dead network ends it soon`() = connected { _ ->
+        org.junit.Assume.assumeTrue(oneConnection)
+        val local = File(tmp.root, "huge.bin").apply { writeBytes(ByteArray(24_000_000)) }
+        StallingProxy(server().port, stallAfter = 2_000_000).use { proxy ->
+            val cancelAt = System.nanoTime() + 1_500_000_000
+            val progress = Progress(isActive = { System.nanoTime() < cancelAt })
+            val fs = ReconnectingFs(progress) { RemoteFs.open(server().copy(port = proxy.port)) }
+            assertThrows(CancellationException::class.java) { fs.write("$base/huge.bin", local.inputStream(), progress) }
+            fs.close()
+            val seconds = (System.nanoTime() - cancelAt) / 1e9
+            assertTrue("took $seconds s", seconds < 12)
+        }
+    }
 }
