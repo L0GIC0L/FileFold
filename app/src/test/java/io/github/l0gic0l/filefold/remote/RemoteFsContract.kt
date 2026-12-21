@@ -29,10 +29,18 @@ abstract class RemoteFsContract {
     /** An empty folder on the server for this test, relative to the drive's top. */
     open val base: String = "contract-${System.nanoTime()}"
 
+    /**
+     * Runs [block] with [base] ready, then removes [base] again, so a real shared folder used for
+     * testing (see SmbFsTest) is left as it was found.
+     */
     protected fun connected(server: RemoteServer = server(), block: (RemoteFs) -> Unit) =
         RemoteFs.open(server).use { fs ->
             if (fs.stat(base) == null) fs.mkdir(base)
-            block(fs)
+            try {
+                block(fs)
+            } finally {
+                fs.stat(base)?.let { RemoteTransfers.delete(fs, listOf(it), Progress.None) }
+            }
         }
 
     private fun RemoteFs.writeText(path: String, text: String) = write(path, text.byteInputStream())
@@ -128,6 +136,27 @@ abstract class RemoteFsContract {
             RemoteTransfers.download(fs, listOf(fs.stat("$base/big.txt")!!), dest, Progress(isActive = { checks++ < 3 }))
         }
         assertEquals(emptyList<String>(), dest.list()!!.toList())
+    }
+
+    @Test
+    fun `a dropped connection fails in plain words, never with a raw library error`() {
+        // The app replaces a stale connection only when it fails with RemoteException;
+        // anything else escaped as a crash.
+        val fs = RemoteFs.open(server())
+        fs.close()
+        val calls = listOf<Pair<String, () -> Unit>>(
+            "stat" to { fs.stat("$base/a.txt") },
+            "list" to { fs.list("") },
+            "read" to { fs.read("$base/a.txt", ByteArrayOutputStream()) },
+            "write" to { fs.writeText("$base/a.txt", "x") },
+            "mkdir" to { fs.mkdir("$base/d") },
+            "rename" to { fs.rename("$base/a.txt", "$base/b.txt") },
+            "delete" to { fs.delete(RemoteEntry("a.txt", "$base/a.txt", isDirectory = false, size = 1, modified = 0)) },
+        )
+        for ((name, call) in calls) {
+            val error = runCatching(call).exceptionOrNull()
+            assertTrue("$name on a closed connection threw $error", error is RemoteException)
+        }
     }
 
     @Test

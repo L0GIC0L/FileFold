@@ -1,5 +1,6 @@
 package io.github.l0gic0l.filefold.remote
 
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Before
@@ -20,6 +21,15 @@ class SmbFsTest : RemoteFsContract() {
     override fun server(): RemoteServer {
         val (host, port, share, user, password) = settings!!
         return RemoteServer(id = "smb", name = "Test", protocol = Protocol.SMB, host = host, port = port.toInt(), share = share, user = user, password = password)
+    }
+
+    @Test
+    fun `a connection left idle for a while still works`() = connected { fs ->
+        // The app keeps one connection per drive open while the user browses, often idle for minutes.
+        // A socket read timeout once made smbj drop such a connection after 30 seconds without traffic.
+        Thread.sleep(35_000)
+        assertNotNull(fs.stat(base))
+        assertTrue(fs.list(base).isEmpty())
     }
 
     @Test

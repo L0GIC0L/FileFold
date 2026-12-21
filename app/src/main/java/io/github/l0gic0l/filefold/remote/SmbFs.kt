@@ -27,8 +27,9 @@ internal class SmbFs(private val server: RemoteServer) : RemoteFs {
 
     private val client = SMBClient(
         SmbConfig.builder()
+            // Each request gives up after 30 s. No socket read timeout: smbj reads on a background
+            // thread, and one would close the connection whenever it sat idle that long.
             .withTimeout(30, TimeUnit.SECONDS)
-            .withSoTimeout(30, TimeUnit.SECONDS)
             // Android's own crypto lacks MD4, which the NTLM login needs; Bouncy Castle has it.
             .withSecurityProvider(BCSecurityProvider())
             .build(),
@@ -85,10 +86,10 @@ internal class SmbFs(private val server: RemoteServer) : RemoteFs {
             }
     }
 
-    override fun stat(path: String): RemoteEntry? {
+    override fun stat(path: String): RemoteEntry? = call {
         val normal = RemotePath.normalize(path)
-        if (normal.isEmpty()) return RemoteEntry(server.share, "", isDirectory = true, size = 0, modified = 0)
-        return try {
+        if (normal.isEmpty()) return@call RemoteEntry(server.share, "", isDirectory = true, size = 0, modified = 0)
+        try {
             val info = share.getFileInformation(smb(normal))
             RemoteEntry(
                 name = RemotePath.name(normal),
@@ -98,8 +99,9 @@ internal class SmbFs(private val server: RemoteServer) : RemoteFs {
                 modified = info.basicInformation.lastWriteTime.toEpochMillis(),
             )
         } catch (e: SMBApiException) {
+            // Nothing there is an answer, not a failure; anything else is put into words by call.
             if (e.status == NtStatus.STATUS_OBJECT_NAME_NOT_FOUND || e.status == NtStatus.STATUS_OBJECT_PATH_NOT_FOUND) null
-            else throw describe(server, e)
+            else throw e
         }
     }
 
