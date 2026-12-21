@@ -1,6 +1,13 @@
 package io.github.l0gic0l.filefold.ui
 
+import android.Manifest
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.provider.Settings
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -70,6 +77,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.core.net.toUri
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
@@ -149,6 +157,7 @@ private fun AdaptiveApp(vm: BrowserViewModel, adaptiveInfo: WindowAdaptiveInfo) 
             navigator.navigateBack(BackNavigationBehavior.PopUntilContentChange)
         }
     }
+    LocalNetworkPrompt(vm)
     LaunchedEffect(Unit) {
         vm.messages.collect { message ->
             val result = snackbar.showSnackbar(
@@ -501,5 +510,36 @@ private fun PlacesRail(vm: BrowserViewModel) {
                 label = { Text("Settings") },
             )
         }
+    }
+}
+
+/**
+ * Shows Android's local network prompt when the ViewModel asks for it, before connecting to a
+ * drive. Android 17 keeps apps off the home network (a PC, a NAS) until the user allows it.
+ */
+@Composable
+private fun LocalNetworkPrompt(vm: BrowserViewModel) {
+    val activity = LocalActivity.current ?: return
+    val permission = Manifest.permission.ACCESS_LOCAL_NETWORK
+    val prompt = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        val request = vm.localNetworkRequest
+        // Refused with no prompt at all: Android stops asking once the user has said no twice. After
+        // "Allow" the user does want it, so take them to FileFold's page in Settings instead.
+        val noPrompt = request != null && !request.rationaleBefore && !activity.shouldShowRequestPermissionRationale(permission)
+        if (!granted && request?.fromAllow == true && noPrompt) {
+            try {
+                activity.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, "package:${activity.packageName}".toUri()))
+            } catch (_: ActivityNotFoundException) {
+                // No Settings app (some test and managed devices); the message already says where to go.
+            }
+        }
+        vm.localNetworkAnswered()
+    }
+    LaunchedEffect(vm.localNetworkRequest) {
+        val request = vm.localNetworkRequest ?: return@LaunchedEffect
+        if (request.shown) return@LaunchedEffect
+        request.shown = true
+        request.rationaleBefore = activity.shouldShowRequestPermissionRationale(permission)
+        prompt.launch(permission)
     }
 }

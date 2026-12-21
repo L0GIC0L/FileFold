@@ -4,6 +4,7 @@ import io.github.l0gic0l.filefold.archive.ArchiveFormat
 import io.github.l0gic0l.filefold.archive.ArchiveIndex
 import io.github.l0gic0l.filefold.core.AutoSorter
 import io.github.l0gic0l.filefold.core.FileItem
+import kotlinx.coroutines.CompletableDeferred
 import java.io.File
 
 /** Where the browser is looking: a real folder, or a folder inside an archive. */
@@ -127,6 +128,21 @@ data class OperationState(val title: String, val done: Long, val total: Long, va
 
 /** A snackbar message, optionally with one action such as "Undo". */
 data class UiMessage(val text: String, val actionLabel: String? = null, val action: (() -> Unit)? = null)
+
+/**
+ * FileFold waiting for the user to answer Android's local network prompt, which the UI shows.
+ * [fromAllow]: asked for from an "Allow" button, so when Android will no longer show the prompt
+ * the UI opens FileFold's settings page instead.
+ */
+class LocalNetworkRequest(val fromAllow: Boolean) {
+    val answered = CompletableDeferred<Unit>()
+
+    /** Set once the UI has shown the prompt, so turning the phone does not show it twice. */
+    var shown = false
+
+    /** Whether Android wanted an explanation shown just before the prompt (see FileFoldApp). */
+    var rationaleBefore = false
+}
 
 sealed interface BrowserDialog {
     data object NewFolder : BrowserDialog

@@ -35,6 +35,11 @@ Android 17 (API 37) and runs on Android 11 (API 30) and newer.
   optionally a domain, a start folder and a name. **Test connection** tries
   the settings before you save them. Leave the user name empty for a guest
   (SMB) or anonymous (FTP) login.
+- On Android 17, the first time you open or test a drive FileFold asks for
+  the **Nearby devices** permission. Android needs it before any app can
+  reach a PC or NAS on your home network; servers on the internet work
+  without it. If you refused it, a blocked drive says so and offers
+  **Allow**.
 - A drive works like any other folder: tabs, split view, sorting and a filter
   for the open folder. **Copy** and **Move** work both ways between the phone
   and a drive, and between drives; a move within one drive is a rename on the
@@ -268,7 +273,9 @@ keeps your settings. The key is not a secret. Make a private key and use it
 before publishing to an app store.
 
 On first launch FileFold asks for **All files access**. Android requires this
-permission for an app to manage files outside its own folder.
+permission for an app to manage files outside its own folder. Network drives
+on your home network also need **Nearby devices** on Android 17, which
+FileFold asks for when you first open one.
 
 ## How the code is laid out
 

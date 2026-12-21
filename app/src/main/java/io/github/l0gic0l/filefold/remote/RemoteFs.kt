@@ -55,6 +55,12 @@ data class RemoteEntry(
 /** A network drive failed in a way worth telling the user in words. */
 open class RemoteException(message: String, cause: Throwable? = null) : IOException(message, cause)
 
+/**
+ * The server could not be reached at all: the address is wrong, nothing answered, nothing listens
+ * on the port, or Android did not let the app connect.
+ */
+class UnreachableException(message: String, cause: Throwable? = null) : RemoteException(message, cause)
+
 /** The server is not the one first connected to: its host key or certificate has changed. */
 class IdentityChangedException(val newFingerprint: String) : RemoteException(
     "This server's identity has changed since FileFold first connected to it. Someone may be " +
@@ -122,17 +128,21 @@ internal fun describe(server: RemoteServer, e: Throwable): RemoteException {
     if (e is RemoteException) return e
     val chain = generateSequence(e) { it.cause }.toList()
     val text = chain.joinToString(" ") { "${it.javaClass.simpleName} ${it.message.orEmpty()}" }.lowercase()
-    val message = when {
-        chain.any { it is java.net.UnknownHostException } -> "Cannot find \"${server.host}\". Check the address."
-        chain.any { it is java.net.ConnectException } || "connection refused" in text ->
-            "${server.host} refused the connection on port ${server.port}. Is ${server.protocol.name} turned on there?"
+    fun unreachable(message: String) = UnreachableException(message, e)
+    return when {
+        chain.any { it is java.net.UnknownHostException } -> unreachable("Cannot find \"${server.host}\". Check the address.")
+        // Before "refused": Android reports a connection that got no answer as a ConnectException too.
         chain.any { it is java.net.SocketTimeoutException } || "timed out" in text || "timeout" in text ->
-            "${server.host} did not answer in time. Check that it is on and on the same network."
+            unreachable("${server.host} did not answer in time. Check that it is on and on the same network.")
+        "eperm" in text || "operation not permitted" in text -> unreachable("Android did not let FileFold connect to ${server.host}.")
+        "connection refused" in text || "econnrefused" in text ->
+            unreachable("${server.host} refused the connection on port ${server.port}. Is ${server.protocol.name} turned on there?")
+        chain.any { it is java.net.ConnectException || it is java.net.NoRouteToHostException } ->
+            unreachable("Cannot reach ${server.host}. Check that it is on and on the same network.")
         "logon_failure" in text || "auth fail" in text || "login incorrect" in text || "530" in text || "authentication" in text ->
-            "The user name or password was not accepted."
-        "bad_network_name" in text -> "There is no shared folder called \"${server.share}\" on ${server.host}."
-        "access_denied" in text || "permission denied" in text -> "The server did not allow that."
-        else -> e.message?.takeIf { it.isNotBlank() } ?: "Could not reach ${server.host}."
+            RemoteException("The user name or password was not accepted.", e)
+        "bad_network_name" in text -> RemoteException("There is no shared folder called \"${server.share}\" on ${server.host}.", e)
+        "access_denied" in text || "permission denied" in text -> RemoteException("The server did not allow that.", e)
+        else -> RemoteException(e.message?.takeIf { it.isNotBlank() } ?: "Could not reach ${server.host}.", e)
     }
-    return RemoteException(message, e)
 }

@@ -1,7 +1,10 @@
 package io.github.l0gic0l.filefold.ui.browser
 
+import android.Manifest
 import android.app.Application
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
@@ -37,6 +40,7 @@ import io.github.l0gic0l.filefold.remote.RemoteFs
 import io.github.l0gic0l.filefold.remote.RemotePath
 import io.github.l0gic0l.filefold.remote.RemoteServer
 import io.github.l0gic0l.filefold.remote.RemoteTransfers
+import io.github.l0gic0l.filefold.remote.UnreachableException
 import io.github.l0gic0l.filefold.ui.detail.DetailContent
 import io.github.l0gic0l.filefold.ui.detail.DetailState
 import io.github.l0gic0l.filefold.ui.detail.DetailTarget
@@ -53,6 +57,7 @@ import io.github.l0gic0l.filefold.util.Storage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -694,7 +699,10 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
             } catch (e: Exception) {
                 p.rawItems = emptyList()
                 listingCache.remove(target.key)
-                p.error = e.message ?: "Could not open this folder"
+                val problem = e.message ?: "Could not open this folder"
+                // Offered once, not again each time the same blocked folder is reloaded.
+                if (e is LocalNetworkBlockedException && p.error != problem) message(problem, "Allow") { allowLocalNetwork { load(p) } }
+                p.error = problem
             } finally {
                 p.loading = false
             }
@@ -1722,12 +1730,15 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             p.loading = true
             try {
+                askForLocalNetwork()
                 val home = withRemote(server.id) { it.home }
                 if (p.location == from) navigate(Location.Remote(server.id, home), p)
             } catch (e: CancellationException) {
                 throw e
             } catch (_: IdentityChangedException) {
                 // The identity dialog is already showing.
+            } catch (e: LocalNetworkBlockedException) {
+                message(e.message.orEmpty(), "Allow") { allowLocalNetwork { openServer(server, p) } }
             } catch (e: IOException) {
                 message(e.message ?: "Could not connect to ${server.title}", "Edit") { dialog = BrowserDialog.EditServer(server) }
             } finally {
@@ -1773,12 +1784,15 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Tries the settings in the drive dialog: null when they work, else what went wrong. */
-    suspend fun testServer(server: RemoteServer): String? = withContext(Dispatchers.IO) {
-        try {
-            RemoteFs.open(server).use { fs -> fs.list(fs.home) }
-            null
-        } catch (e: IOException) {
-            e.message ?: "Could not connect"
+    suspend fun testServer(server: RemoteServer): String? {
+        askForLocalNetwork()
+        return withContext(Dispatchers.IO) {
+            try {
+                RemoteFs.open(server).use { fs -> fs.list(fs.home) }
+                null
+            } catch (e: IOException) {
+                explainBlocked(server, e).message ?: "Could not connect"
+            }
         }
     }
 
@@ -1824,6 +1838,8 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         } catch (e: IdentityChangedException) {
             withContext(Dispatchers.Main) { dialog = BrowserDialog.IdentityChanged(server, e.newFingerprint) }
             throw e
+        } catch (e: UnreachableException) {
+            throw explainBlocked(server, e)
         }
         if (server.fingerprint.isEmpty() && fs.fingerprint.isNotEmpty()) {
             withContext(Dispatchers.Main) { servers = servers.map { if (it.id == server.id) it.copy(fingerprint = fs.fingerprint) else it } }
@@ -1850,6 +1866,54 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         if (open.isNotEmpty()) Thread { open.forEach { runCatching { it.close() } } }.start()
     }
 
+    // ------------------------------------------------------------ local network permission
+
+    /** Set while FileFold waits for the user to answer Android's local network prompt, which the UI shows. */
+    var localNetworkRequest by mutableStateOf<LocalNetworkRequest?>(null)
+        private set
+    private val localNetworkLock = Mutex()
+
+    /**
+     * Android 17 keeps apps off the home network, where most PCs and NAS boxes are, until the user
+     * allows it (the "Nearby devices" permission). Servers on the internet need no permission.
+     */
+    private fun hasLocalNetwork(): Boolean =
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.CINNAMON_BUN ||
+            getApplication<Application>().checkSelfPermission(Manifest.permission.ACCESS_LOCAL_NETWORK) == PackageManager.PERMISSION_GRANTED
+
+    /**
+     * Shows Android's local network prompt when FileFold lacks the permission, and waits for the
+     * answer. Called only on the user's own action: opening or testing a drive, or an "Allow"
+     * button ([fromAllow]). Once the user has refused twice, Android stops showing the prompt.
+     */
+    private suspend fun askForLocalNetwork(fromAllow: Boolean = false) = localNetworkLock.withLock {
+        if (hasLocalNetwork()) return@withLock
+        val request = LocalNetworkRequest(fromAllow)
+        withContext(Dispatchers.Main) { localNetworkRequest = request }
+        try {
+            request.answered.await()
+        } finally {
+            withContext(NonCancellable + Dispatchers.Main) { localNetworkRequest = null }
+        }
+    }
+
+    /** The UI reports that the user has answered the prompt. */
+    fun localNetworkAnswered() {
+        localNetworkRequest?.answered?.complete(Unit)
+    }
+
+    /** "Allow" on a blocked drive: asks again (or opens FileFold's settings), then runs [retry] once allowed. */
+    private fun allowLocalNetwork(retry: () -> Unit) {
+        viewModelScope.launch {
+            askForLocalNetwork(fromAllow = true)
+            if (hasLocalNetwork()) retry()
+        }
+    }
+
+    /** An unreachable drive, put down to Android's local network rule when FileFold lacks the permission. */
+    private fun explainBlocked(server: RemoteServer, e: IOException): IOException =
+        if (e is UnreachableException && !hasLocalNetwork()) LocalNetworkBlockedException(server.host, e) else e
+
     // ------------------------------------------------------------ messages
 
     fun message(text: String, actionLabel: String? = null, action: (() -> Unit)? = null) {
@@ -1872,3 +1936,10 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         private val PREVIEWED_KINDS = setOf(FileKind.OTHER, FileKind.PDF, FileKind.AUDIO, FileKind.VIDEO)
     }
 }
+
+/** Android would not let FileFold reach a drive, because the user has not allowed local network access. */
+private class LocalNetworkBlockedException(host: String, cause: Throwable) : RemoteException(
+    "Android did not let FileFold reach $host. To reach computers on your network, FileFold needs the " +
+        "Nearby devices permission (Settings > Apps > FileFold > Permissions).",
+    cause,
+)

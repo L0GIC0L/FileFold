@@ -11,6 +11,8 @@
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <!-- Network drives (SMB, SFTP, FTP). -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Android 17 keeps apps off the home network (a PC, a NAS) unless the user allows this. -->
+    <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
 
     <!-- Lets Settings show which app opens folders, archives and text by default. -->
     <queries>
