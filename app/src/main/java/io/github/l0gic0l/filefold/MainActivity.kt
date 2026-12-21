@@ -3,6 +3,7 @@ package io.github.l0gic0l.filefold
 import android.app.DownloadManager
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import android.os.Environment
 import android.provider.Settings
@@ -38,12 +39,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.core.content.IntentCompat
 import androidx.core.net.toUri
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import coil3.ImageLoader
 import coil3.SingletonImageLoader
 import coil3.video.VideoFrameDecoder
 import io.github.l0gic0l.filefold.data.rememberAppSettings
+import io.github.l0gic0l.filefold.tasks.FileTasks
 import io.github.l0gic0l.filefold.ui.FileFoldApp
 import io.github.l0gic0l.filefold.ui.browser.BrowserDialog
 import io.github.l0gic0l.filefold.ui.browser.BrowserViewModel
@@ -83,6 +86,17 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        FileTasks.onVisibleChanged(this, visible = true)
+    }
+
+    override fun onStop() {
+        super.onStop()
+        // Turning the phone or a theme change only rebuilds the screen; the app has not been left.
+        if (!isChangingConfigurations) FileTasks.onVisibleChanged(this, visible = false)
+    }
+
     /** FileFold is already running and another app asks it to open something. */
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
@@ -94,6 +108,12 @@ class MainActivity : ComponentActivity() {
         when (intent?.action) {
             DownloadManager.ACTION_VIEW_DOWNLOADS ->
                 browser.openFolderFromOutside(File(Storage.primaryRoot, Environment.DIRECTORY_DOWNLOADS).absolutePath)
+            Intent.ACTION_SEND, Intent.ACTION_SEND_MULTIPLE -> browser.receiveShared(
+                IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
+                    ?: listOfNotNull(IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)),
+                intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString(),
+                intent.getStringExtra(Intent.EXTRA_SUBJECT),
+            )
             Intent.ACTION_VIEW -> intent.data?.let { browser.openFromOutside(it, intent.type) }
         }
     }

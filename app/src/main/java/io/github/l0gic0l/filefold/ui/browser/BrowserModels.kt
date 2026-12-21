@@ -123,9 +123,6 @@ sealed interface Clipboard {
     }
 }
 
-/** A long running job shown in the progress dialog. */
-data class OperationState(val title: String, val done: Long, val total: Long, val current: String)
-
 /** A snackbar message, optionally with one action such as "Undo". */
 data class UiMessage(val text: String, val actionLabel: String? = null, val action: (() -> Unit)? = null)
 

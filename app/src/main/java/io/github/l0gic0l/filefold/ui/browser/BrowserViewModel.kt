@@ -1,5 +1,10 @@
 package io.github.l0gic0l.filefold.ui.browser
 
+import io.github.l0gic0l.filefold.remote.ReconnectingFs
+import io.github.l0gic0l.filefold.tasks.FileTask
+import io.github.l0gic0l.filefold.tasks.FileTasks
+import io.github.l0gic0l.filefold.tasks.TaskOutcome
+import kotlinx.coroutines.runBlocking
 import android.Manifest
 import android.app.Application
 import android.content.pm.PackageManager
@@ -163,8 +168,14 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     var detailRequest by mutableStateOf<String?>(null)
         private set
 
-    private val _operation = MutableStateFlow<OperationState?>(null)
-    val operation: StateFlow<OperationState?> = _operation
+    /** Every long job under way, including any left running when the app was last closed. */
+    val tasks: StateFlow<List<FileTask>> = FileTasks.running
+
+    /** The one shown in the progress dialog, or null when none is or it was sent to the background. */
+    var shownTask by mutableStateOf<FileTask?>(null)
+
+    /** Android's notification prompt is shown at most once each time the app runs. */
+    var askedForNotifications = false
 
     private val _messages = Channel<UiMessage>(Channel.BUFFERED)
     val messages = _messages.receiveAsFlow()
@@ -181,7 +192,8 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, List<FileItem>>?) = size > 48
     }
 
-    private var operationJob: Job? = null
+    /** What to do when a task this screen started fails; returns true when that deals with the failure. */
+    private val taskFailures = HashMap<Int, (Throwable) -> Boolean>()
     private var detailJob: Job? = null
 
     /** False until the tabs from last time are back; something opened from another app waits for that. */
@@ -200,9 +212,14 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
         }
+        // Left over from last time, unless a task still running from then is using them. Listed before
+        // anything new can start, so that nothing new is swept up with them.
+        val leftOver = if (tasks.value.isNotEmpty()) emptyList() else app.cacheDir.listFiles().orEmpty().filter {
+            it == previewCache || it.name == OPENED_DIR || it.name.startsWith(TRANSFER_PREFIX) || it.name.startsWith(INCOMING_PREFIX)
+        }
+        viewModelScope.launch { for (outcome in FileTasks.outcomes) onTaskEnded(outcome) }
         viewModelScope.launch(Dispatchers.IO) {
-            previewCache.deleteRecursively()
-            File(app.cacheDir, OPENED_DIR).deleteRecursively()
+            leftOver.forEach { it.deleteRecursively() }
             // Items that have sat in the trash for a month are removed for good.
             try {
                 Trash.purgeOlderThan(volumeRoots(), System.currentTimeMillis() - Trash.KEEP_DAYS * 86_400_000L)
@@ -528,7 +545,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         recentFiles = recentFiles?.filter { File(it.path).exists() }
         // A load still running (one just started for a link from another app, say) is left to finish,
         // not restarted: an abandoned load of a big folder would otherwise run on alongside the new one.
-        if (operationJob?.isActive != true) panes.filter { it.loadJob?.isActive != true }.forEach(::load)
+        panes.filter { it.loadJob?.isActive != true }.forEach(::load)
     }
 
     /** Goes one level up. Returns false when there is nowhere further up. */
@@ -1077,6 +1094,9 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun clearClipboard() {
+        // What another app shared is a copy only FileFold has; without this it would take up space for nothing.
+        val incoming = (clipboard as? Clipboard.Files)?.files.orEmpty().filter { it.path.startsWith("$appCache/$INCOMING_PREFIX") }
+        if (incoming.isNotEmpty()) viewModelScope.launch(Dispatchers.IO) { incoming.forEach { it.delete() } }
         clipboard = null
     }
 
@@ -1093,22 +1113,18 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun pasteToDisk(clip: Clipboard, dest: File) {
         when (clip) {
-            is Clipboard.Files -> runOperation(if (clip.cut) "Moving" else "Copying") { progress ->
+            is Clipboard.Files -> runTask(if (clip.cut) "Moving" else "Copying", clip = clip) { progress ->
                 val done = if (clip.cut) FileOps.move(clip.files, dest, progress) else FileOps.copy(clip.files, dest, progress)
-                if (clip.cut) withContext(Dispatchers.Main) { clipboard = null }
-                "${if (clip.cut) "Moved" else "Copied"} ${plural(done.size, "item")}"
+                UiMessage("${if (clip.cut) "Moved" else "Copied"} ${plural(done.size, "item")} to ${dest.name}")
             }
-            is Clipboard.Entries -> extract(clip.archive, clip.format, clip.password, dest, clip.entries, clip.baseDir) {
-                clipboard = null
-            }
-            is Clipboard.Remote -> runOperation(if (clip.cut) "Moving" else "Downloading") { progress ->
-                val done = openConnection(clip.serverId).use { fs ->
+            is Clipboard.Entries -> extract(clip.archive, clip.format, clip.password, dest, clip.entries, clip.baseDir, clip)
+            is Clipboard.Remote -> runTask(if (clip.cut) "Moving" else "Downloading", clip = clip) { progress ->
+                val done = openForTransfer(clip.serverId, progress).use { fs ->
                     val files = RemoteTransfers.download(fs, clip.entries, dest, progress)
                     if (clip.cut) RemoteTransfers.delete(fs, clip.entries, progress)
                     files
                 }
-                if (clip.cut) withContext(Dispatchers.Main) { clipboard = null }
-                "${if (clip.cut) "Moved" else "Copied"} ${plural(done.size, "item")} to ${dest.name}"
+                UiMessage("${if (clip.cut) "Moved" else "Downloaded"} ${plural(done.size, "item")} to ${dest.name}")
             }
         }
     }
@@ -1117,41 +1133,36 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     private fun pasteToDrive(clip: Clipboard, dest: Location.Remote) {
         val where = tabLabel(dest)
         when (clip) {
-            is Clipboard.Files -> runOperation(if (clip.cut) "Moving" else "Uploading") { progress ->
-                val done = openConnection(dest.serverId).use { fs -> RemoteTransfers.upload(fs, clip.files, dest.path, progress) }
-                if (clip.cut) {
-                    FileOps.delete(clip.files, progress)
-                    withContext(Dispatchers.Main) { clipboard = null }
-                }
-                "${if (clip.cut) "Moved" else "Copied"} ${plural(done.size, "item")} to $where"
+            is Clipboard.Files -> runTask(if (clip.cut) "Moving" else "Uploading", clip = clip) { progress ->
+                val done = openForTransfer(dest.serverId, progress).use { fs -> RemoteTransfers.upload(fs, clip.files, dest.path, progress) }
+                if (clip.cut) FileOps.delete(clip.files, progress)
+                UiMessage("${if (clip.cut) "Moved" else "Uploaded"} ${plural(done.size, "item")} to $where")
             }
             // Extracted on the phone first, then uploaded.
-            is Clipboard.Entries -> runOperation("Extracting") { progress ->
-                val staging = File(appCache, "transfer-${System.nanoTime()}").apply { mkdirs() }
+            is Clipboard.Entries -> runTask("Extracting", clip = clip) { progress ->
+                val staging = File(appCache, "$TRANSFER_PREFIX${System.nanoTime()}").apply { mkdirs() }
                 try {
                     Archives.extract(clip.archive, clip.format, staging, clip.password, clip.entries, clip.baseDir, progress)
                     val files = staging.listFiles().orEmpty().toList()
-                    val done = openConnection(dest.serverId).use { fs -> RemoteTransfers.upload(fs, files, dest.path, progress) }
-                    withContext(Dispatchers.Main) { clipboard = null }
-                    "Extracted ${plural(done.size, "item")} to $where"
+                    val done = openForTransfer(dest.serverId, progress).use { fs -> RemoteTransfers.upload(fs, files, dest.path, progress) }
+                    UiMessage("Extracted ${plural(done.size, "item")} to $where")
                 } finally {
                     staging.deleteRecursively()
                 }
             }
-            is Clipboard.Remote -> runOperation(if (clip.cut) "Moving" else "Copying") { progress ->
-                val done = openConnection(clip.serverId).use { from ->
+            is Clipboard.Remote -> runTask(if (clip.cut) "Moving" else "Copying", clip = clip) { progress ->
+                val done = openForTransfer(clip.serverId, progress).use { from ->
                     when {
                         // Within one drive a move is a rename, with nothing sent over the network.
                         clip.serverId == dest.serverId && clip.cut -> RemoteTransfers.move(from, clip.entries, dest.path, progress)
                         clip.serverId == dest.serverId ->
                             RemoteTransfers.copyBetween(from, clip.entries, from, dest.path, File(appCache), progress)
-                        else -> openConnection(dest.serverId).use { to ->
+                        else -> openForTransfer(dest.serverId, progress).use { to ->
                             RemoteTransfers.copyBetween(from, clip.entries, to, dest.path, File(appCache), progress)
                         }.also { if (clip.cut) RemoteTransfers.delete(from, clip.entries, progress) }
                     }
                 }
-                if (clip.cut) withContext(Dispatchers.Main) { clipboard = null }
-                "${if (clip.cut) "Moved" else "Copied"} ${plural(done.size, "item")} to $where"
+                UiMessage("${if (clip.cut) "Moved" else "Copied"} ${plural(done.size, "item")} to $where")
             }
         }
     }
@@ -1223,38 +1234,35 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
             // Network drives have no trash: deleting there is for good, and the dialog says so.
             loc is Location.Remote -> {
                 val entries = items.map { it.toEntry() }
-                runOperation("Deleting") { progress ->
-                    openConnection(loc.serverId).use { fs -> RemoteTransfers.delete(fs, entries, progress) }
-                    "Deleted ${plural(entries.size, "item")}"
+                runTask("Deleting") { progress ->
+                    openForTransfer(loc.serverId, progress).use { fs -> RemoteTransfers.delete(fs, entries, progress) }
+                    UiMessage("Deleted ${plural(entries.size, "item")}")
                 }
             }
             loc is Location.Trash -> {
                 val entries = items.mapNotNull { trashEntries[it.path] }
-                runOperation("Deleting") { progress ->
+                runTask("Deleting") { progress ->
                     Trash.purge(entries, progress)
-                    "Deleted ${plural(entries.size, "item")} for good"
+                    UiMessage("Deleted ${plural(entries.size, "item")} for good")
                 }
             }
-            deletesToTrash && !permanently -> runOperation("Moving to trash") { progress ->
+            deletesToTrash && !permanently -> runTask("Moving to trash") { progress ->
                 val entries = Trash.moveToTrash(files, ::volumeRootOf, progress)
-                withContext(Dispatchers.Main) {
-                    message("Moved ${plural(entries.size, "item")} to the trash", "Undo") {
-                        viewModelScope.launch {
-                            try {
-                                val restored = withContext(Dispatchers.IO) { Trash.restore(entries) }
-                                message("Restored ${plural(restored.size, "item")}")
-                            } catch (e: IOException) {
-                                message(e.message ?: "Could not restore")
-                            }
-                            loadAll()
+                UiMessage("Moved ${plural(entries.size, "item")} to the trash", "Undo") {
+                    viewModelScope.launch {
+                        try {
+                            val restored = withContext(Dispatchers.IO) { Trash.restore(entries) }
+                            message("Restored ${plural(restored.size, "item")}")
+                        } catch (e: IOException) {
+                            message(e.message ?: "Could not restore")
                         }
+                        loadAll()
                     }
                 }
-                null
             }
-            else -> runOperation("Deleting") { progress ->
+            else -> runTask("Deleting") { progress ->
                 FileOps.delete(files, progress)
-                "Deleted ${plural(files.size, "item")}"
+                UiMessage("Deleted ${plural(files.size, "item")}")
             }
         }
     }
@@ -1262,26 +1270,23 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     fun restoreFromTrash(items: List<FileItem>) {
         val entries = items.mapNotNull { trashEntries[it.path] }
         clearSelection()
-        runOperation("Restoring") { progress ->
+        runTask("Restoring") { progress ->
             val restored = Trash.restore(entries, progress)
-            withContext(Dispatchers.Main) {
-                val folder = restored.singleOrNull()?.parentFile ?: restored.map { it.parentFile }.distinct().singleOrNull()
-                if (folder != null) {
-                    message("Restored ${plural(restored.size, "item")} to ${folder.name}", "Open") { navigate(Location.Disk(folder.path)) }
-                } else {
-                    message("Restored ${plural(restored.size, "item")}")
-                }
+            val folder = restored.singleOrNull()?.parentFile ?: restored.map { it.parentFile }.distinct().singleOrNull()
+            if (folder != null) {
+                UiMessage("Restored ${plural(restored.size, "item")} to ${folder.name}", "Open") { navigate(Location.Disk(folder.path)) }
+            } else {
+                UiMessage("Restored ${plural(restored.size, "item")}")
             }
-            null
         }
     }
 
     fun emptyTrash() {
         val entries = trashEntries.values.toList()
         clearSelection()
-        runOperation("Emptying trash") { progress ->
+        runTask("Emptying trash") { progress ->
             Trash.purge(entries, progress)
-            "Trash emptied"
+            UiMessage("Trash emptied")
         }
     }
 
@@ -1312,10 +1317,10 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     fun compress(files: List<File>, name: String, format: ArchiveFormat) {
         val dir = currentDir() ?: return
         clearSelection()
-        runOperation("Compressing") { progress ->
+        runTask("Compressing") { progress ->
             val target = FileOps.uniqueTarget(dir, "$name.${format.extension}")
             Archives.create(target, format, files, progress)
-            "Created ${target.name} (${Format.size(target.length())})"
+            UiMessage("Created ${target.name} (${Format.size(target.length())})")
         }
     }
 
@@ -1337,7 +1342,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Extracts into [dest], creating it if needed. [onDone] runs on the main thread after success. */
+    /** Extracts into [dest], creating it if needed. [clip] is what was pasted, when this is a paste. */
     fun extract(
         archiveFile: File,
         format: ArchiveFormat,
@@ -1345,24 +1350,28 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         dest: File,
         entries: List<String>?,
         baseDir: String,
-        onDone: () -> Unit = {},
+        clip: Clipboard? = null,
     ) {
         clearSelection()
-        runOperation(
-            "Extracting",
-            onPassword = { pw ->
-                updatePassword(archiveFile.path, pw)
-                extract(archiveFile, format, pw, dest, entries, baseDir, onDone)
-            },
-            archiveName = archiveFile.name,
-            hadPassword = password != null,
-        ) { progress ->
-            val count = Archives.extract(archiveFile, format, dest, password, entries, baseDir, progress)
-            withContext(Dispatchers.Main) {
-                onDone()
-                message("Extracted ${plural(count, "file")} to ${dest.name}", "Open") { navigate(Location.Disk(dest.path)) }
+        val askPassword = { e: Throwable ->
+            if (e is ArchivePasswordException) {
+                requestPassword(
+                    archiveFile.name,
+                    wrong = password != null || e.wrongPassword,
+                    onSubmit = { pw ->
+                        updatePassword(archiveFile.path, pw)
+                        extract(archiveFile, format, pw, dest, entries, baseDir, clip)
+                    },
+                    onCancel = { if (clipboard == null) clipboard = clip },
+                )
+                true
+            } else {
+                false
             }
-            null
+        }
+        runTask("Extracting", clip = clip, onFailure = askPassword) { progress ->
+            val count = Archives.extract(archiveFile, format, dest, password, entries, baseDir, progress)
+            UiMessage("Extracted ${plural(count, "file")} to ${dest.name}", "Open") { navigate(Location.Disk(dest.path)) }
         }
     }
 
@@ -1390,18 +1399,15 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun runAutoSort(plan: AutoSorter.Plan) {
-        runOperation("Sorting") { progress ->
+        runTask("Sorting", counts = true) { progress ->
             val result = AutoSorter.execute(plan, progress)
-            withContext(Dispatchers.Main) {
-                message("Sorted ${plural(result.moved.size, "item")} into ${plural(plan.summary.size, "folder")}", "Undo") {
-                    viewModelScope.launch {
-                        val restored = withContext(Dispatchers.IO) { AutoSorter.undo(result) }
-                        message("Restored ${plural(restored, "item")}")
-                        loadAll()
-                    }
+            UiMessage("Sorted ${plural(result.moved.size, "item")} into ${plural(plan.summary.size, "folder")}", "Undo") {
+                viewModelScope.launch {
+                    val restored = withContext(Dispatchers.IO) { AutoSorter.undo(result) }
+                    message("Restored ${plural(restored, "item")}")
+                    loadAll()
                 }
             }
-            null
         }
     }
 
@@ -1425,55 +1431,84 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
-     * Runs a long job with the progress dialog. [block] returns the message to
-     * show when it finishes. When an archive turns out to need a password,
-     * [onPassword] is offered the password the user types.
+     * Starts a long job and shows its progress dialog. The job belongs to the app, not to this
+     * screen: it goes on when it is sent to the background or FileFold is closed (see [FileTasks]).
+     *
+     * [block] returns what to say when it is done. [clip] is what is being pasted: something that
+     * can only be pasted once leaves the clipboard now, and comes back if the job fails.
+     * [onFailure] may deal with an error itself by returning true.
      */
-    private fun runOperation(
+    private fun runTask(
         title: String,
-        onPassword: ((String) -> Unit)? = null,
-        archiveName: String = "",
-        hadPassword: Boolean = false,
-        block: suspend (Progress) -> String?,
+        counts: Boolean = false,
+        clip: Clipboard? = null,
+        onFailure: (Throwable) -> Boolean = { false },
+        block: suspend (Progress) -> UiMessage,
     ) {
-        if (operationJob?.isActive == true) {
-            message("Please wait for the current task to finish")
-            return
+        val once = when (clip) {
+            is Clipboard.Files -> clip.cut
+            is Clipboard.Remote -> clip.cut
+            is Clipboard.Entries -> true
+            null -> false
         }
-        operationJob = viewModelScope.launch {
-            _operation.value = OperationState(title, 0, 0, "")
-            try {
-                val result = withContext(Dispatchers.IO) {
-                    val job = coroutineContext.job
-                    val progress = Progress(isActive = { job.isActive }) { done, total, current ->
-                        _operation.value = OperationState(title, done, total, current)
-                    }
-                    block(progress)
-                }
-                result?.let { message(it) }
-            } catch (e: CancellationException) {
-                message("$title cancelled")
-            } catch (e: ArchivePasswordException) {
-                if (onPassword != null) {
-                    requestPassword(archiveName, wrong = hadPassword || e.wrongPassword, onSubmit = onPassword, onCancel = {})
-                } else {
-                    message(e.message ?: "Password required")
-                }
-            } catch (e: Exception) {
-                message(e.message ?: "$title failed")
-            } finally {
-                _operation.value = null
-                panes.forEach { it.folderSizes = emptyMap() }
-                // The open file may just have been deleted, moved or trashed.
-                val open = detail?.takeIf { !it.isDirty }?.target as? DetailTarget.Disk
-                if (open != null && !File(open.path).exists()) closeDetail()
-                loadAll()
+        if (once && clipboard === clip) clipboard = null
+        val task = FileTasks.start(getApplication(), owner = this, title, counts, block)
+        taskFailures[task.id] = { e ->
+            onFailure(e) || run {
+                if (once && clipboard == null) clipboard = clip
+                false
             }
         }
+        shownTask = task
     }
 
-    fun cancelOperation() {
-        operationJob?.cancel()
+    private fun onTaskEnded(outcome: TaskOutcome) {
+        if (shownTask === outcome.task) shownTask = null
+        val handled = outcome.error?.let { taskFailures[outcome.task.id]?.invoke(it) } ?: false
+        taskFailures.remove(outcome.task.id)
+        if (!handled) {
+            // "Undo" and "Open" act on the screen that started the task, which may be long gone.
+            val mine = outcome.task.owner === this
+            message(outcome.text, outcome.message?.actionLabel.takeIf { mine }, outcome.message?.action.takeIf { mine })
+        }
+        panes.forEach { it.folderSizes = emptyMap() }
+        // The open file may just have been deleted, moved or trashed.
+        val open = detail?.takeIf { !it.isDirty }?.target as? DetailTarget.Disk
+        if (open != null && !File(open.path).exists()) closeDetail()
+        loadAll()
+    }
+
+    /**
+     * Takes in what another app shared: copied into FileFold first, as the other app may take its
+     * link back at any time, then put on the clipboard to be pasted into any folder or drive.
+     */
+    fun receiveShared(uris: List<Uri>, text: String?, subject: String?) = whenReady {
+        val app = getApplication<Application>()
+        // Only links the other app has the right to hand out, never a bare path into FileFold's own data.
+        val links = uris.filter { it.scheme == "content" }
+        if (links.isEmpty() && text.isNullOrEmpty()) {
+            message("There was nothing in that to save")
+            return@whenReady
+        }
+        runTask("Receiving") { progress ->
+            val dir = File(app.cacheDir, "$INCOMING_PREFIX${System.nanoTime()}").apply { mkdirs() }
+            val files = try {
+                if (links.isNotEmpty()) {
+                    links.map { IncomingFiles.copyToCache(app, it, dir, progress) }
+                } else {
+                    val name = subject?.trim()?.take(60)?.takeIf { FileOps.validateName(it) == null } ?: "Shared text"
+                    listOf(File(dir, "$name.txt").apply { writeText(text.orEmpty()) })
+                }
+            } catch (e: SecurityException) {
+                dir.deleteRecursively()
+                throw IOException("The other app did not let FileFold read this")
+            } catch (e: Throwable) {
+                dir.deleteRecursively()
+                throw e
+            }
+            withContext(Dispatchers.Main) { clipboard = Clipboard.Files(files, cut = true) }
+            UiMessage("${plural(files.size, "item")} ready to save. Open a folder and tap Paste.")
+        }
     }
 
     // ------------------------------------------------------------ detail pane
@@ -1828,8 +1863,12 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** A connection of its own for a long transfer, so browsing the drive meanwhile is not held up. Close it after use. */
-    private suspend fun openConnection(serverId: String): RemoteFs = withContext(Dispatchers.IO) { connect(serverFor(serverId)) }
+    /**
+     * A connection of its own for a long transfer, so browsing the drive meanwhile is not held up.
+     * It connects again by itself when the network drops. Close it after use.
+     */
+    private fun openForTransfer(serverId: String, progress: Progress): RemoteFs =
+        ReconnectingFs(progress) { runBlocking { connect(serverFor(serverId)) } }
 
     /** Connects to [server], remembering its identity the first time and asking the user about a changed one. */
     private suspend fun connect(server: RemoteServer): RemoteFs {
@@ -1932,6 +1971,10 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
 
         /** Under the cache folder: files opened from other apps that could not be read in place. */
         const val OPENED_DIR = "opened"
+
+        /** Under the cache folder: files on their way between drives, and files other apps have shared. */
+        private const val TRANSFER_PREFIX = "transfer-"
+        private const val INCOMING_PREFIX = "incoming-"
 
         private val PREVIEWED_KINDS = setOf(FileKind.OTHER, FileKind.PDF, FileKind.AUDIO, FileKind.VIDEO)
     }

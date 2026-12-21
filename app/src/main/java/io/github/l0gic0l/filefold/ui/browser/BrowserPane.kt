@@ -135,22 +135,25 @@ fun BrowserPane(vm: BrowserViewModel, showMenuButton: Boolean, onMenu: () -> Uni
     Scaffold(
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
         topBar = {
-            when {
-                vm.selectionMode -> SelectionBar(vm)
-                vm.search != null -> SearchBar(vm, title)
-                else -> TopAppBar(
-                    title = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                    navigationIcon = {
-                        when {
-                            showMenuButton -> IconButton(onClick = onMenu) { Icon(Icons.Default.Menu, "Places") }
-                            vm.canNavigateUp -> IconButton(onClick = { vm.navigateUp() }) {
-                                Icon(Icons.AutoMirrored.Filled.ArrowBack, "Up one level")
+            Column {
+                when {
+                    vm.selectionMode -> SelectionBar(vm)
+                    vm.search != null -> SearchBar(vm, title)
+                    else -> TopAppBar(
+                        title = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        navigationIcon = {
+                            when {
+                                showMenuButton -> IconButton(onClick = onMenu) { Icon(Icons.Default.Menu, "Places") }
+                                vm.canNavigateUp -> IconButton(onClick = { vm.navigateUp() }) {
+                                    Icon(Icons.AutoMirrored.Filled.ArrowBack, "Up one level")
+                                }
                             }
-                        }
-                    },
-                    actions = { BrowserActions(vm, inArchive) },
-                    scrollBehavior = scrollBehavior,
-                )
+                        },
+                        actions = { BrowserActions(vm, inArchive) },
+                        scrollBehavior = scrollBehavior,
+                    )
+                }
+                TaskStrip(vm)
             }
         },
         bottomBar = {

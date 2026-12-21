@@ -14,6 +14,13 @@
     <!-- Android 17 keeps apps off the home network (a PC, a NAS) unless the user allows this. -->
     <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
 
+    <!-- Copies and transfers go on after leaving the app, with a notification showing how far they are. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+
     <!-- Lets Settings show which app opens folders, archives and text by default. -->
     <queries>
         <intent>
@@ -110,6 +117,14 @@
                 <data android:mimeType="video/*" />
                 <data android:mimeType="application/octet-stream" />
             </intent-filter>
+
+            <!-- "Share" in other apps: save what they send to any folder or drive. -->
+            <intent-filter android:label="Save to FileFold">
+                <action android:name="android.intent.action.SEND" />
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
         </activity>
 
         <!-- Choosing files for other apps ("Attach", "Upload", "Import"). -->
@@ -133,6 +148,12 @@
             android:exported="false"
             android:label="Settings"
             android:windowSoftInputMode="adjustResize" />
+
+        <!-- Keeps the app going while copies and transfers run in the background. -->
+        <service
+            android:name=".tasks.TaskService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
 
         <provider
             android:name="androidx.core.content.FileProvider"

@@ -48,6 +48,14 @@ object Format {
         else -> "${(fraction * 100).toInt()}%"
     }
 
+    /** Roughly how long: "a few seconds", "45 s", "3 min", "2 h 10 min". */
+    fun duration(seconds: Long): String = when {
+        seconds < 5 -> "a few seconds"
+        seconds < 60 -> "$seconds s"
+        seconds < 3600 -> "${(seconds + 30) / 60} min"
+        else -> "${seconds / 3600} h ${seconds % 3600 / 60} min"
+    }
+
     fun items(count: Int): String = when (count) {
         -1 -> "Folder"
         1 -> "1 item"

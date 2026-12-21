@@ -15,8 +15,8 @@ android {
         applicationId = "io.github.l0gic0l.filefold"
         minSdk = 30
         targetSdk = 37
-        versionCode = 4
-        versionName = "1.3.0"
+        versionCode = 5
+        versionName = "1.4.0"
     }
 
     signingConfigs {
@@ -58,6 +58,8 @@ android {
             // Android always stores file names as UTF-8. Match that on build
             // machines whose default locale is plain ASCII.
             it.environment("LC_ALL", "C.UTF-8")
+            // Several test classes at once: the network ones spend most of their time waiting.
+            it.maxParallelForks = 3
         }
     }
 

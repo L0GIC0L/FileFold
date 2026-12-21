@@ -16,7 +16,9 @@ class Progress(
     var total: Long = 0
     var done: Long = 0
         private set
-    private var current: String = ""
+    /** The file being worked on, as last given to [start]. */
+    var current: String = ""
+        private set
     private var lastReport = 0L
 
     fun start(name: String) {

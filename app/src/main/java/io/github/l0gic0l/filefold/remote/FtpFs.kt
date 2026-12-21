@@ -35,7 +35,9 @@ internal class FtpFs(private val server: RemoteServer, secure: Boolean) : Remote
             client.controlEncoding = "UTF-8"
             client.autodetectUTF8 = true
             client.connect(server.host, server.port)
-            if (!FTPReply.isPositiveCompletion(client.replyCode)) throw RemoteException("${server.host} refused the FTP connection.")
+            if (!FTPReply.isPositiveCompletion(client.replyCode)) {
+                throw UnreachableException("${server.host} refused the FTP connection.", null)
+            }
             val user = server.user.ifBlank { "anonymous" }
             val password = if (server.user.isBlank()) "filefold@" else server.password
             if (!client.login(user, password)) throw RemoteException("The user name or password was not accepted.")
@@ -96,12 +98,16 @@ internal class FtpFs(private val server: RemoteServer, secure: Boolean) : Remote
         }
     }
 
-    override fun read(path: String, out: OutputStream, progress: Progress) = call {
+    override fun isAlive(): Boolean = runCatching { client.sendNoOp() }.getOrDefault(false)
+
+    override fun read(path: String, out: OutputStream, progress: Progress, offset: Long) = call {
+        client.restartOffset = offset
         val input = client.retrieveFileStream(abs(path)) ?: throw RemoteException(client.replyString?.trim() ?: "Could not read the file.")
         finishTransfer { input.use { it.copyTo(out, progress) } }
     }
 
-    override fun write(path: String, input: InputStream, progress: Progress) = call {
+    override fun write(path: String, input: InputStream, progress: Progress, offset: Long) = call {
+        client.restartOffset = offset
         val output = client.storeFileStream(abs(path)) ?: throw RemoteException(client.replyString?.trim() ?: "Could not write the file.")
         finishTransfer { output.use { input.copyTo(it, progress) } }
     }

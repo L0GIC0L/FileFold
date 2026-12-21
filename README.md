@@ -27,6 +27,21 @@ Android 17 (API 37) and runs on Android 11 (API 30) and newer.
   it has a coloured outline. Back moves up a folder on that side.
 - Tabs and split view are restored when you open the app again.
 
+**Background tasks**
+- Copies, transfers, compressing, extracting and deleting go on when you leave
+  FileFold or close it. A notification shows how far they are, how fast, and
+  how long is left, with a **Cancel** button; another tells you how they ended.
+- **Run in background** (or back, or a tap outside the progress dialog) lets
+  you go on using FileFold meanwhile. Each task shows under the top bar; tap
+  one to bring its dialog back. Three run at once and further ones wait.
+- Android allows this for up to six hours a day while the app is closed, then
+  pauses the tasks until you open FileFold. If Android has shut the app down by
+  then, start them again.
+
+**Save from other apps**
+- Share files, or text, from any app to **Save to FileFold**, then open a
+  folder or network drive and tap **Paste**.
+
 **Network drives**
 - Shared folders on a NAS, a PC or a server, over **SMB** (Windows file
   sharing, SMB 2 and 3), **SFTP** (SSH), **FTP** and **FTPS** (FTP over TLS).
@@ -47,7 +62,14 @@ Android 17 (API 37) and runs on Android 11 (API 30) and newer.
   work too. Drives have no trash, and the delete dialog says so.
 - Tap a file to view it: it is downloaded (up to 64 MB) and shown read-only in
   the same viewers as files on the phone.
-- Passwords are encrypted with a key kept in the Android Keystore, which never
+- **SSH keys:** an SFTP drive can sign in with a key instead of a password.
+  Choose the key file, paste it, or let FileFold create a new Ed25519 key and
+  copy its public half for the server's `~/.ssh/authorized_keys`. OpenSSH, PEM
+  and PuTTY keys work, with or without a passphrase.
+- **Dropped connections:** when the network goes away in the middle of a
+  transfer, FileFold connects again and carries on from where the file had got
+  to. It gives up after ten minutes without progress.
+- Passwords and SSH keys are encrypted with a key kept in the Android Keystore, which never
   leaves the phone.
 - **Server identity:** the first time FileFold reaches an SFTP or FTPS server
   it remembers the server's host key or certificate. If a different one turns
@@ -275,7 +297,9 @@ before publishing to an app store.
 On first launch FileFold asks for **All files access**. Android requires this
 permission for an app to manage files outside its own folder. Network drives
 on your home network also need **Nearby devices** on Android 17, which
-FileFold asks for when you first open one.
+FileFold asks for when you first open one. **Notifications** are asked for
+during the first long task, and are only used to show progress and results;
+tasks run without them too.
 
 ## How the code is laid out
 
@@ -287,6 +311,8 @@ app/src/main/java/io/github/l0gic0l/filefold/
 ├── data/       Saved settings (DataStore) and the Keystore encryption for drive passwords.
 ├── remote/     Network drives: SMB (smbj), SFTP (JSch) and FTP/FTPS (Commons Net) behind one
 │               interface, plus copying between the phone and a drive.
+├── tasks/      Long jobs that outlive the screen: the task list, the foreground service that keeps
+│               the app running, and its notifications.
 ├── util/       Formatting, storage volumes, handing files to other apps.
 └── ui/
     ├── FileFoldApp.kt   Adaptive layout: panes, drawer or rail, hinge handling.
@@ -318,8 +344,7 @@ archive work uses Apache Commons Compress, XZ for Java, and junrar.
   icons rather than thumbnails.
 - SMB 1 is not supported, only SMB 2 and 3. Very old NAS boxes that offer
   only SMB 1 can usually be switched to SMB 2 in their settings.
-- SFTP signs in with a password; SSH keys are not supported yet. SMB signs
-  in with a user name and password, not Kerberos.
+- SMB signs in with a user name and password, not Kerberos.
 
 ## Licence
 

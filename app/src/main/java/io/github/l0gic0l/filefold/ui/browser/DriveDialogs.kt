@@ -1,5 +1,10 @@
 package io.github.l0gic0l.filefold.ui.browser
 
+import android.content.ClipData
+import android.content.Context
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -19,6 +24,7 @@ import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -36,6 +42,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.ClipEntry
+import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -44,7 +53,11 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import io.github.l0gic0l.filefold.remote.Protocol
 import io.github.l0gic0l.filefold.remote.RemoteServer
+import io.github.l0gic0l.filefold.remote.SshKeyInfo
+import io.github.l0gic0l.filefold.remote.SshKeys
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.UUID
 
 /** Adds a network drive ([original] null), or changes or removes a saved one. */
@@ -60,6 +73,10 @@ internal fun EditServerDialog(vm: BrowserViewModel, original: RemoteServer?, clo
     var password by rememberSaveable { mutableStateOf(original?.password.orEmpty()) }
     var domain by rememberSaveable { mutableStateOf(original?.domain.orEmpty()) }
     var startPath by rememberSaveable { mutableStateOf(original?.startPath.orEmpty()) }
+    // The key is left out of Android's saved state, which is written to disk unencrypted.
+    var useKey by rememberSaveable { mutableStateOf(original?.privateKey?.isNotEmpty() == true) }
+    var privateKey by remember { mutableStateOf(original?.privateKey.orEmpty()) }
+    var passphrase by remember { mutableStateOf(original?.passphrase.orEmpty()) }
     var showPassword by remember { mutableStateOf(false) }
     var confirmRemove by remember { mutableStateOf(false) }
     var testing by remember { mutableStateOf(false) }
@@ -68,6 +85,10 @@ internal fun EditServerDialog(vm: BrowserViewModel, original: RemoteServer?, clo
     val scope = rememberCoroutineScope()
 
     val smb = protocol == Protocol.SMB
+    val withKey = protocol == Protocol.SFTP && useKey
+    // Opening a key that has a passphrase is slow on purpose, so not on every keystroke here on the
+    // main thread; only whether the text is a key, and whether it needs a passphrase, matter so far.
+    val keyInfo = remember(privateKey) { if (privateKey.isEmpty()) null else SshKeys.inspect(privateKey, "") }
     val cleanHost = host.trim()
     val portNumber = port.trim().toIntOrNull()?.takeIf { it in 1..65535 }
     val problem = when {
@@ -76,6 +97,8 @@ internal fun EditServerDialog(vm: BrowserViewModel, original: RemoteServer?, clo
         portNumber == null -> "The port is a number from 1 to 65535"
         smb && share.isBlank() -> "Enter the name of the shared folder"
         protocol == Protocol.SFTP && user.isBlank() -> "Enter your user name"
+        withKey && keyInfo == null -> "Choose, paste or create an SSH key"
+        withKey && keyInfo?.locked == true && passphrase.isEmpty() -> "Enter the passphrase of the SSH key"
         else -> null
     }
 
@@ -89,11 +112,13 @@ internal fun EditServerDialog(vm: BrowserViewModel, original: RemoteServer?, clo
             port = portNumber ?: protocol.defaultPort,
             share = if (smb) share.trim().trim('/', '\\') else "",
             user = user.trim(),
-            password = password,
+            password = if (withKey) "" else password,
             domain = if (smb) domain.trim() else "",
             startPath = startPath.trim(),
             // The identity accepted earlier belongs to that address; a new address starts afresh.
             fingerprint = if (samePlace) original.fingerprint else "",
+            privateKey = if (withKey) privateKey else "",
+            passphrase = if (withKey && keyInfo?.locked == true) passphrase else "",
         )
     }
 
@@ -101,7 +126,7 @@ internal fun EditServerDialog(vm: BrowserViewModel, original: RemoteServer?, clo
         AlertDialog(
             onDismissRequest = { confirmRemove = false },
             title = { Text("Remove ${original.title}?") },
-            text = { Text("Its saved password is deleted too. Nothing on the drive itself is touched.") },
+            text = { Text("Its saved password or SSH key is deleted too. Nothing on the drive itself is touched.") },
             confirmButton = {
                 TextButton(onClick = { vm.removeServer(original); close() }) { Text("Remove", color = MaterialTheme.colorScheme.error) }
             },
@@ -152,24 +177,20 @@ internal fun EditServerDialog(vm: BrowserViewModel, original: RemoteServer?, clo
                         Protocol.SFTP -> null
                     },
                 )
-                OutlinedTextField(
-                    value = password,
-                    onValueChange = { password = it; testResult = null },
-                    label = { Text("Password") },
-                    singleLine = true,
-                    visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Next),
-                    trailingIcon = {
-                        IconButton(onClick = { showPassword = !showPassword }) {
-                            Icon(
-                                if (showPassword) Icons.Default.VisibilityOff else Icons.Default.Visibility,
-                                if (showPassword) "Hide password" else "Show password",
-                            )
-                        }
-                    },
-                    supportingText = { Text("Kept encrypted on this phone") },
-                    modifier = Modifier.fillMaxWidth(),
-                )
+                if (protocol == Protocol.SFTP) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(selected = !useKey, onClick = { useKey = false; testResult = null }, label = { Text("Password") })
+                        FilterChip(selected = useKey, onClick = { useKey = true; testResult = null }, label = { Text("SSH key") })
+                    }
+                }
+                if (withKey) {
+                    SshKeyField(keyInfo) { privateKey = it; passphrase = ""; testResult = null }
+                    if (keyInfo?.locked == true) {
+                        SecretField("Key passphrase", passphrase, { passphrase = it; testResult = null }, showPassword, { showPassword = !showPassword })
+                    }
+                } else {
+                    SecretField("Password", password, { password = it; testResult = null }, showPassword, { showPassword = !showPassword })
+                }
                 if (smb) DriveField("Domain (optional)", domain, { domain = it; testResult = null }, placeholder = "WORKGROUP")
                 DriveField(
                     "Start folder (optional)", startPath, { startPath = it },
@@ -220,6 +241,112 @@ internal fun EditServerDialog(vm: BrowserViewModel, original: RemoteServer?, clo
         },
     )
 }
+
+/** Shows the SSH key in use, and ways to bring one in: a file, the clipboard, or a new one made here. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SshKeyField(info: SshKeyInfo?, onKey: (String) -> Unit) {
+    val context = LocalContext.current
+    val clipboard = LocalClipboard.current
+    val scope = rememberCoroutineScope()
+    var problem by remember { mutableStateOf<String?>(null) }
+    var pasting by remember { mutableStateOf(false) }
+
+    fun take(text: String?) {
+        val key = text?.takeIf { SshKeys.inspect(it, "") != null }
+        problem = when {
+            key != null -> null
+            text == null -> "That file could not be read."
+            text.trimStart().startsWith("ssh-") || text.trimStart().startsWith("ecdsa-") ->
+                "That is the public half of a key. FileFold needs the private one, usually the file without \".pub\"."
+            else -> "That is not a private SSH key."
+        }
+        key?.let { onKey(SshKeys.normalize(it)) }
+    }
+
+    val pickFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) scope.launch { take(withContext(Dispatchers.IO) { readKeyFile(context, uri) }) }
+    }
+
+    fun copyPublicKey(line: String) {
+        scope.launch { clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("SSH public key", line))) }
+    }
+
+    if (info != null) {
+        Column {
+            Text(info.type, style = MaterialTheme.typography.titleSmall)
+            if (info.fingerprint.isNotEmpty()) {
+                Text(info.fingerprint, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall)
+            }
+            Text(
+                if (info.publicKey.isNotEmpty()) "The server must have its public key in ~/.ssh/authorized_keys. Kept encrypted on this phone."
+                else "Kept encrypted on this phone.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (info != null && info.publicKey.isNotEmpty()) {
+            AssistChip(onClick = { copyPublicKey(info.publicKey) }, label = { Text("Copy public key") })
+        }
+        // Key files have no type of their own, so any file can be picked and is checked afterwards.
+        AssistChip(onClick = { pickFile.launch(arrayOf("*/*")) }, label = { Text("Choose file") })
+        AssistChip(onClick = { pasting = !pasting; problem = null }, label = { Text("Paste") })
+        AssistChip(
+            onClick = { scope.launch { take(withContext(Dispatchers.Default) { SshKeys.generate() }) } },
+            label = { Text(if (info == null) "Create new" else "Replace with new") },
+        )
+    }
+    if (pasting) {
+        // Never shown in full or saved: it goes as soon as it is recognised as a key.
+        OutlinedTextField(
+            value = "",
+            onValueChange = { text ->
+                take(text)
+                if (problem == null) pasting = false
+            },
+            label = { Text("Paste the private key here") },
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
+    problem?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
+}
+
+/** The text of a key file, or null when it cannot be read or is too big to be one. */
+private fun readKeyFile(context: Context, uri: Uri): String? = try {
+    context.contentResolver.openInputStream(uri)?.use { input ->
+        val buffer = ByteArray(SshKeys.MAX_LENGTH + 1)
+        var length = 0
+        while (length < buffer.size) {
+            val read = input.read(buffer, length, buffer.size - length)
+            if (read < 0) break
+            length += read
+        }
+        if (length > SshKeys.MAX_LENGTH) "" else String(buffer, 0, length)
+    }
+} catch (_: Exception) {
+    null
+}
+
+/** A password or passphrase, hidden unless the eye is tapped. */
+@Composable
+private fun SecretField(label: String, value: String, onChange: (String) -> Unit, show: Boolean, onToggleShow: () -> Unit) = OutlinedTextField(
+    value = value,
+    onValueChange = onChange,
+    label = { Text(label) },
+    singleLine = true,
+    visualTransformation = if (show) VisualTransformation.None else PasswordVisualTransformation(),
+    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Next),
+    trailingIcon = {
+        IconButton(onClick = onToggleShow) {
+            Icon(if (show) Icons.Default.VisibilityOff else Icons.Default.Visibility, if (show) "Hide" else "Show")
+        }
+    },
+    supportingText = { Text("Kept encrypted on this phone") },
+    modifier = Modifier.fillMaxWidth(),
+)
 
 @Composable
 private fun DriveField(

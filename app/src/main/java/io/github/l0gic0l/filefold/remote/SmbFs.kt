@@ -105,19 +105,28 @@ internal class SmbFs(private val server: RemoteServer) : RemoteFs {
         }
     }
 
-    override fun read(path: String, out: OutputStream, progress: Progress) = call {
+    override fun isAlive(): Boolean = connection.isConnected && runCatching { share.folderExists("") }.getOrDefault(false)
+
+    override fun read(path: String, out: OutputStream, progress: Progress, offset: Long) = call {
         share.openFile(
             smb(path), EnumSet.of(AccessMask.GENERIC_READ), null,
             SMB2ShareAccess.ALL, SMB2CreateDisposition.FILE_OPEN, null,
-        ).use { file -> file.inputStream.use { it.copyTo(out, progress) } }
+        ).use { file ->
+            file.inputStream.use {
+                // smbj only moves its read position here; nothing is fetched and thrown away.
+                if (offset > 0) it.skip(offset)
+                it.copyTo(out, progress)
+            }
+        }
         Unit
     }
 
-    override fun write(path: String, input: InputStream, progress: Progress) = call {
+    override fun write(path: String, input: InputStream, progress: Progress, offset: Long) = call {
+        val resume = offset > 0
         share.openFile(
-            smb(path), EnumSet.of(AccessMask.GENERIC_WRITE), EnumSet.of(FileAttributes.FILE_ATTRIBUTE_NORMAL),
-            SMB2ShareAccess.ALL, SMB2CreateDisposition.FILE_OVERWRITE_IF, null,
-        ).use { file -> file.outputStream.use { input.copyTo(it, progress) } }
+            smb(path), if (resume) EnumSet.of(AccessMask.GENERIC_WRITE, AccessMask.FILE_READ_ATTRIBUTES) else EnumSet.of(AccessMask.GENERIC_WRITE), EnumSet.of(FileAttributes.FILE_ATTRIBUTE_NORMAL),
+            SMB2ShareAccess.ALL, if (resume) SMB2CreateDisposition.FILE_OPEN else SMB2CreateDisposition.FILE_OVERWRITE_IF, null,
+        ).use { file -> file.getOutputStream(resume).use { input.copyTo(it, progress) } }
         Unit
     }
 

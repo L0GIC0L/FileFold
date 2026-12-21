@@ -17,7 +17,7 @@ class ServerCodecTest {
     )
     private val box = RemoteServer(
         id = "b2", name = "", protocol = Protocol.SFTP, host = "pi.local", port = 2222, user = "pi", password = "",
-        fingerprint = "SHA256:abc+/=",
+        fingerprint = "SHA256:abc+/=", privateKey = "-----BEGIN KEY-----\nabc=\n-----END KEY-----\n", passphrase = "o&pen=1",
     )
 
     @Test
@@ -31,6 +31,9 @@ class ServerCodecTest {
         val text = ServerCodec.encode(listOf(nas), seal)
         assertFalse(text.contains("p@ss"))
         assertTrue(text.contains("sealed"))
+        val withKey = ServerCodec.encode(listOf(box), seal)
+        assertFalse(withKey.contains("BEGIN"))
+        assertFalse(withKey.contains("pen"))
         assertEquals(1, text.lines().size)
     }
 

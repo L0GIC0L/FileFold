@@ -9,6 +9,9 @@ import java.nio.file.Files
 /** Copying between the phone and a network drive, and work on whole folders of a drive. */
 object RemoteTransfers {
 
+    /** Added to the name of a file still being downloaded. */
+    const val PART = ".part"
+
     /** Bytes in [entries], descending into folders. */
     fun totalSize(fs: RemoteFs, entries: List<RemoteEntry>, progress: Progress = Progress.None): Long {
         var total = 0L
@@ -22,35 +25,43 @@ object RemoteTransfers {
     /** Copies [entries] from the drive into [destDir], never overwriting. Returns what was created there. */
     fun download(fs: RemoteFs, entries: List<RemoteEntry>, destDir: File, progress: Progress): List<File> {
         if (!destDir.isDirectory) throw IOException("Destination folder no longer exists")
-        progress.total = totalSize(fs, entries, progress)
+        if (progress.total == 0L) progress.total = totalSize(fs, entries, progress)
         return entries.map { entry ->
             val target = FileOps.uniqueTarget(destDir, entry.name)
             downloadInto(fs, entry, target, progress)
-            target
         }
     }
 
-    private fun downloadInto(fs: RemoteFs, entry: RemoteEntry, target: File, progress: Progress) {
+    private fun downloadInto(fs: RemoteFs, entry: RemoteEntry, target: File, progress: Progress): File {
         progress.ensureActive()
+        var saved = target
         if (entry.isDirectory) {
             if (!target.mkdirs() && !target.isDirectory) throw IOException("Could not create \"${target.name}\"")
             for (child in fs.list(entry.path)) downloadInto(fs, child, File(target, child.name), progress)
         } else {
             progress.start(entry.name)
+            // Under a name of its own until it is whole: if Android kills the app part way, what is
+            // left behind cannot be mistaken for the finished file.
+            // The name is cut short so that adding to it cannot make it too long for the phone's storage.
+            val part = FileOps.uniqueTarget(target.parentFile!!, target.name.take(60) + PART)
             try {
-                target.outputStream().use { fs.read(entry.path, it, progress) }
+                part.outputStream().use { fs.read(entry.path, it, progress) }
+                // Another transfer may have taken the name while this one ran.
+                if (target.exists()) saved = FileOps.uniqueTarget(target.parentFile!!, target.name)
+                if (!part.renameTo(saved)) throw IOException("Could not create \"${target.name}\"")
             } catch (e: Throwable) {
-                // Never leave half a file behind after a failure or a cancel.
-                target.delete()
+                part.delete()
                 throw e
             }
         }
-        if (entry.modified > 0) target.setLastModified(entry.modified)
+        if (entry.modified > 0) saved.setLastModified(entry.modified)
+        return saved
     }
 
     /** Copies [files] from the phone into the drive folder [destDir], never overwriting. Returns the new paths. */
     fun upload(fs: RemoteFs, files: List<File>, destDir: String, progress: Progress): List<String> {
-        progress.total = FileOps.totalSize(files, progress)
+        // What is already done was another step of the same job, such as extracting these files.
+        progress.total = maxOf(progress.total, progress.done + FileOps.totalSize(files, progress))
         return files.map { file ->
             if (!file.exists()) throw IOException("\"${file.name}\" no longer exists")
             val target = uniquePath(fs, destDir, file.name)
@@ -129,6 +140,8 @@ object RemoteTransfers {
     ): List<String> {
         val staging = File(tempDir, "transfer-${System.nanoTime()}").apply { mkdirs() }
         try {
+            // Every byte travels twice: down to the phone, then up.
+            progress.total = totalSize(from, entries, progress) * 2
             val local = download(from, entries, staging, progress)
             return upload(to, local, destDir, progress)
         } finally {

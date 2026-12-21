@@ -3,7 +3,6 @@ package io.github.l0gic0l.filefold.remote
 import com.jcraft.jsch.ChannelSftp
 import com.jcraft.jsch.HostKey
 import com.jcraft.jsch.HostKeyRepository
-import com.jcraft.jsch.JSch
 import com.jcraft.jsch.JSchChangedHostKeyException
 import com.jcraft.jsch.Session
 import com.jcraft.jsch.SftpATTRS
@@ -30,13 +29,25 @@ internal class SftpFs(private val server: RemoteServer) : RemoteFs {
 
     init {
         try {
-            val jsch = JSch()
+            val jsch = SshKeys.newJSch()
             jsch.hostKeyRepository = keys
             session = jsch.getSession(server.user.ifBlank { "anonymous" }, server.host, server.port)
-            session.setPassword(server.password)
+            val withKey = server.privateKey.isNotBlank()
+            if (withKey) {
+                val info = SshKeys.inspect(server.privateKey, server.passphrase)
+                    ?: throw RemoteException("The saved SSH key could not be read. Edit the drive and choose it again.")
+                if (info.locked) throw RemoteException("The passphrase does not open this SSH key.")
+                val passphrase = server.passphrase.takeIf { it.isNotEmpty() }?.toByteArray()
+                jsch.addIdentity("filefold", SshKeys.normalize(server.privateKey).toByteArray(), null, passphrase)
+            } else {
+                session.setPassword(server.password)
+            }
             // "ask" puts the decision to [keys]: a new server is remembered, a changed one refused.
             session.setConfig("StrictHostKeyChecking", "ask")
-            session.setConfig("PreferredAuthentications", "password,keyboard-interactive")
+            session.setConfig("PreferredAuthentications", if (withKey) "publickey" else "password,keyboard-interactive")
+            // Without this a transfer would wait for ever on a network that vanished silently.
+            session.serverAliveInterval = TIMEOUT_MS
+            session.serverAliveCountMax = 2
             session.userInfo = keys
             session.connect(TIMEOUT_MS)
             sftp = (session.openChannel("sftp") as ChannelSftp).apply { connect(TIMEOUT_MS) }
@@ -44,6 +55,11 @@ internal class SftpFs(private val server: RemoteServer) : RemoteFs {
         } catch (e: JSchChangedHostKeyException) {
             throw IdentityChangedException(keys.offered)
         } catch (e: Exception) {
+            if (server.privateKey.isNotBlank() && e.message.orEmpty().contains("Auth fail", ignoreCase = true)) {
+                throw RemoteException(
+                    "The server did not accept this SSH key for \"${server.user}\". Add its public key to ~/.ssh/authorized_keys on the server.", e,
+                )
+            }
             throw describe(server, e)
         }
     }
@@ -84,13 +100,15 @@ internal class SftpFs(private val server: RemoteServer) : RemoteFs {
         if (e.id == ChannelSftp.SSH_FX_NO_SUCH_FILE) null else throw describe(server, e)
     }
 
-    override fun read(path: String, out: OutputStream, progress: Progress) = call {
-        sftp.get(abs(path)).use { it.copyTo(out, progress) }
+    override fun isAlive(): Boolean = session.isConnected && runCatching { sftp.stat("/") }.isSuccess
+
+    override fun read(path: String, out: OutputStream, progress: Progress, offset: Long) = call {
+        sftp.get(abs(path), null, offset).use { it.copyTo(out, progress) }
         Unit
     }
 
-    override fun write(path: String, input: InputStream, progress: Progress) = call {
-        sftp.put(abs(path), ChannelSftp.OVERWRITE).use { input.copyTo(it, progress) }
+    override fun write(path: String, input: InputStream, progress: Progress, offset: Long) = call {
+        sftp.put(abs(path), if (offset > 0) ChannelSftp.RESUME else ChannelSftp.OVERWRITE).use { input.copyTo(it, progress) }
         Unit
     }
 

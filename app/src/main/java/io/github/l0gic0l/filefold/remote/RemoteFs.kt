@@ -36,6 +36,10 @@ data class RemoteServer(
      * the first time. A server presenting a different one is refused before any password is sent.
      */
     val fingerprint: String = "",
+    /** SFTP only: a private key to sign in with, as text; empty to sign in with [password]. Encrypted on disk too. */
+    val privateKey: String = "",
+    /** The passphrase protecting [privateKey], if it has one. */
+    val passphrase: String = "",
 ) {
     /** "NAS", or "Public on 192.168.1.20" when no name was given. */
     val title: String
@@ -84,11 +88,17 @@ interface RemoteFs : Closeable {
     /** The entry at [path], or null when there is nothing there. */
     fun stat(path: String): RemoteEntry?
 
-    /** Copies the file at [path] into [out]. */
-    fun read(path: String, out: OutputStream, progress: Progress = Progress.None)
+    /** Copies the file at [path] into [out], leaving out its first [offset] bytes. */
+    fun read(path: String, out: OutputStream, progress: Progress = Progress.None, offset: Long = 0)
 
-    /** Creates or replaces the file at [path] with [input]'s contents. */
-    fun write(path: String, input: InputStream, progress: Progress = Progress.None)
+    /**
+     * Creates or replaces the file at [path] with [input]'s contents. With an [offset], which must
+     * be the size the file has now, [input] is added after what is already there.
+     */
+    fun write(path: String, input: InputStream, progress: Progress = Progress.None, offset: Long = 0)
+
+    /** Asks the server for a sign of life, to tell a lost connection from a request it refused. */
+    fun isAlive(): Boolean
 
     fun mkdir(path: String)
 
@@ -123,6 +133,13 @@ object RemotePath {
     }
 }
 
+/** How the libraries word a connection that went away; none of it means anything to a reader. */
+private val LOST = listOf(
+    "broken pipe", "pipe closed", "pipe broken", "connection reset", "connection abort", "connection closed", "connection is closed",
+    "socket closed", "socket is closed", "session is down", "session is not", "channel is not open", "channel is down", "channel is closed",
+    "end of io stream", "inputstream is closed", "already been closed", "transportexception", "connectionclosedexception",
+)
+
 /** Turns a low-level failure into a [RemoteException] whose message can be shown as it is. */
 internal fun describe(server: RemoteServer, e: Throwable): RemoteException {
     if (e is RemoteException) return e
@@ -143,6 +160,8 @@ internal fun describe(server: RemoteServer, e: Throwable): RemoteException {
             RemoteException("The user name or password was not accepted.", e)
         "bad_network_name" in text -> RemoteException("There is no shared folder called \"${server.share}\" on ${server.host}.", e)
         "access_denied" in text || "permission denied" in text -> RemoteException("The server did not allow that.", e)
+        chain.any { it is java.net.SocketException || it is java.io.EOFException } || LOST.any { it in text } ->
+            unreachable("The connection to ${server.host} was lost.")
         else -> RemoteException(e.message?.takeIf { it.isNotBlank() } ?: "Could not reach ${server.host}.", e)
     }
 }

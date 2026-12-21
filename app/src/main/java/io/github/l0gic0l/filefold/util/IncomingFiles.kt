@@ -6,6 +6,8 @@ import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import io.github.l0gic0l.filefold.core.FileOps
+import io.github.l0gic0l.filefold.core.Progress
+import io.github.l0gic0l.filefold.core.copyTo
 import java.io.File
 import java.io.IOException
 
@@ -102,14 +104,15 @@ object IncomingFiles {
     }
 
     /** Copies a file that only exists inside another app into [dir], keeping its name. */
-    fun copyToCache(context: Context, uri: Uri, dir: File): File {
+    fun copyToCache(context: Context, uri: Uri, dir: File, progress: Progress = Progress.None): File {
         val name = displayName(context, uri)?.takeIf { FileOps.validateName(it) == null }
             ?: uri.lastPathSegment?.substringAfterLast('/')?.takeIf { FileOps.validateName(it) == null }
             ?: "file"
         // A folder per copy, so two different files with the same name never collide.
         val target = File(File(dir, System.nanoTime().toString()).apply { mkdirs() }, name)
         val input = context.contentResolver.openInputStream(uri) ?: throw IOException("FileFold could not read this file")
-        input.use { source -> target.outputStream().use { source.copyTo(it) } }
+        progress.start(name)
+        input.use { source -> target.outputStream().use { source.copyTo(it, progress) } }
         return target
     }
 

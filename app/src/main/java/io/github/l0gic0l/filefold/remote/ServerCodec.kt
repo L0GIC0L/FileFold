@@ -6,8 +6,8 @@ import java.net.URLEncoder
 /**
  * Turns saved network drives into one string for settings storage and back. One drive per line,
  * fields as url-encoded key=value pairs, so any character in a name or password is safe and new
- * fields can be added later without breaking old saves. The password goes through [seal] and
- * [open], so it is never stored as plain text.
+ * fields can be added later without breaking old saves. The password and SSH key go through [seal]
+ * and [open], so they are never stored as plain text.
  */
 object ServerCodec {
 
@@ -24,6 +24,8 @@ object ServerCodec {
             "start" to s.startPath,
             "fp" to s.fingerprint,
             "pw" to seal(s.password),
+            "key" to seal(s.privateKey),
+            "kpw" to seal(s.passphrase),
         ).joinToString("&") { (key, value) -> "$key=${URLEncoder.encode(value, "UTF-8")}" }
     }
 
@@ -49,6 +51,8 @@ object ServerCodec {
             domain = fields["domain"].orEmpty(),
             startPath = fields["start"].orEmpty(),
             fingerprint = fields["fp"].orEmpty(),
+            privateKey = fields["key"]?.let(open).orEmpty(),
+            passphrase = fields["kpw"]?.let(open).orEmpty(),
         )
     }
 }

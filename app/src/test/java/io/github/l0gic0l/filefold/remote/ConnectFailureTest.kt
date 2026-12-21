@@ -1,5 +1,6 @@
 package io.github.l0gic0l.filefold.remote
 
+import io.github.l0gic0l.filefold.core.Progress
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -74,9 +75,51 @@ class ConnectFailureTest {
     }
 
     @Test
+    fun `a connection lost part way is put in words, however the library says it`() {
+        val raw = listOf(
+            java.io.IOException("Pipe closed"), SocketException("Broken pipe"), SocketException("Connection reset"),
+            com.jcraft.jsch.JSchException("session is down"), java.io.IOException("inputstream is closed"), java.io.EOFException(),
+        )
+        for (e in raw) {
+            val error = describe(nas, e)
+            assertTrue("$e", error is UnreachableException)
+            assertTrue(error.message!!, error.message!!.contains("was lost"))
+        }
+    }
+
+    @Test
+    fun `giving up on a lost connection happens once, not again while tidying up`() {
+        var connects = 0
+        val fs = ReconnectingFs(Progress(), giveUpAfterMs = 300, firstWaitMs = 50) {
+            if (connects++ > 0) throw UnreachableException("still gone", null) else DeadFs()
+        }
+        assertTrue(runCatching { fs.stat("a") }.exceptionOrNull() is UnreachableException)
+        val tried = connects
+        assertTrue("tried again $tried times", tried > 1)
+        assertTrue(runCatching { fs.mkdir("a") }.isFailure)
+        assertTrue(connects == tried)
+    }
+
+    @Test
     fun `a wrong password is not an unreachable server`() {
         val error = describe(nas, Exception("Authentication failed: STATUS_LOGON_FAILURE"))
         assertFalse(error is UnreachableException)
         assertTrue(error.message!!, error.message!!.contains("not accepted"))
+    }
+
+    /** A drive whose connection has gone. */
+    private class DeadFs : RemoteFs {
+        private fun gone(): Nothing = throw UnreachableException("gone", null)
+        override val home = ""
+        override val fingerprint = ""
+        override fun list(dir: String) = gone()
+        override fun stat(path: String) = gone()
+        override fun read(path: String, out: java.io.OutputStream, progress: Progress, offset: Long) = gone()
+        override fun write(path: String, input: java.io.InputStream, progress: Progress, offset: Long) = gone()
+        override fun isAlive() = false
+        override fun mkdir(path: String) = gone()
+        override fun delete(entry: RemoteEntry) = gone()
+        override fun rename(from: String, to: String) = gone()
+        override fun close() = Unit
     }
 }

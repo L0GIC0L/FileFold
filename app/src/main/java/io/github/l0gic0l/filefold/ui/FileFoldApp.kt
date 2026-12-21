@@ -91,7 +91,7 @@ import io.github.l0gic0l.filefold.ui.browser.BrowserDialog
 import io.github.l0gic0l.filefold.ui.browser.BrowserViewModel
 import io.github.l0gic0l.filefold.ui.browser.LocalBackTakenOver
 import io.github.l0gic0l.filefold.ui.browser.Location
-import io.github.l0gic0l.filefold.ui.browser.OperationDialog
+import io.github.l0gic0l.filefold.ui.browser.TaskDialog
 import io.github.l0gic0l.filefold.ui.browser.openSettings
 import io.github.l0gic0l.filefold.ui.detail.DetailPane
 import io.github.l0gic0l.filefold.util.Format
@@ -239,8 +239,7 @@ private fun AdaptiveApp(vm: BrowserViewModel, adaptiveInfo: WindowAdaptiveInfo) 
     }
 
     BrowserDialogs(vm)
-    val operation by vm.operation.collectAsStateWithLifecycle()
-    operation?.let { OperationDialog(it, vm::cancelOperation) }
+    TaskDialog(vm)
 }
 
 /** The storage location or favourite that best matches where the browser is, for highlighting. */

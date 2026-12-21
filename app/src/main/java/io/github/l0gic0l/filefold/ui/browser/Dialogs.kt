@@ -549,32 +549,3 @@ private fun AutoSortDialog(config: AutoSortConfig, onDismiss: () -> Unit, onConf
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
 }
-
-/** Progress for copy, move, delete, compress, extract and sort, with a cancel button. */
-@Composable
-fun OperationDialog(state: OperationState, onCancel: () -> Unit) {
-    AlertDialog(
-        onDismissRequest = {},
-        properties = DialogProperties(dismissOnBackPress = false, dismissOnClickOutside = false),
-        title = { Text(state.title) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                if (state.total > 0) {
-                    LinearProgressIndicator(
-                        progress = { (state.done.toFloat() / state.total).coerceIn(0f, 1f) },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                } else {
-                    LinearProgressIndicator(Modifier.fillMaxWidth())
-                }
-                Text(state.current.ifEmpty { "Preparing…" }, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
-                if (state.total > 0) {
-                    val percent = (state.done * 100 / state.total).coerceIn(0, 100)
-                    val detail = if (state.title == "Sorting") "${state.done} of ${state.total}" else "${Format.size(state.done)} of ${Format.size(state.total)}"
-                    Text("$percent% · $detail", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
-        },
-        confirmButton = { TextButton(onClick = onCancel) { Text("Cancel") } },
-    )
-}
