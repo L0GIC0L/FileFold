@@ -98,13 +98,26 @@ internal class FtpFs(private val server: RemoteServer, secure: Boolean) : Remote
 
     override fun read(path: String, out: OutputStream, progress: Progress) = call {
         val input = client.retrieveFileStream(abs(path)) ?: throw RemoteException(client.replyString?.trim() ?: "Could not read the file.")
-        input.use { it.copyTo(out, progress) }
-        check(client.completePendingCommand())
+        finishTransfer { input.use { it.copyTo(out, progress) } }
     }
 
     override fun write(path: String, input: InputStream, progress: Progress) = call {
         val output = client.storeFileStream(abs(path)) ?: throw RemoteException(client.replyString?.trim() ?: "Could not write the file.")
-        output.use { input.copyTo(it, progress) }
+        finishTransfer { output.use { input.copyTo(it, progress) } }
+    }
+
+    /**
+     * Runs a file transfer, then reads the server's reply to it. That reply is read even when the
+     * transfer is cancelled or fails part way: left unread, it would be taken for the reply to the
+     * next command on this connection.
+     */
+    private fun finishTransfer(transfer: () -> Unit) {
+        try {
+            transfer()
+        } catch (e: Throwable) {
+            runCatching { client.completePendingCommand() }
+            throw e
+        }
         check(client.completePendingCommand())
     }
 

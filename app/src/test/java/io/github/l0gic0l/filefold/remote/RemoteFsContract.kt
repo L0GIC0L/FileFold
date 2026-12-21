@@ -139,6 +139,32 @@ abstract class RemoteFsContract {
     }
 
     @Test
+    fun `the connection still works after a download is cancelled part way through`() = connected { fs ->
+        fs.writeText("$base/big.txt", "x".repeat(300_000))
+        var checks = 0
+        assertThrows(CancellationException::class.java) {
+            fs.read("$base/big.txt", ByteArrayOutputStream(), Progress(isActive = { checks++ < 3 }))
+        }
+        // Give the server time to answer for the abandoned transfer. That late answer must not be
+        // taken for the answer to the next command.
+        Thread.sleep(500)
+        assertEquals(300_000L, fs.stat("$base/big.txt")?.size)
+        assertEquals(listOf("big.txt"), fs.list(base).map { it.name })
+    }
+
+    @Test
+    fun `the connection still works after an upload is cancelled part way through`() = connected { fs ->
+        var checks = 0
+        assertThrows(CancellationException::class.java) {
+            fs.write("$base/big.txt", ByteArray(300_000).inputStream(), Progress(isActive = { checks++ < 3 }))
+        }
+        Thread.sleep(500)
+        fs.writeText("$base/small.txt", "after")
+        assertEquals("after", fs.readText("$base/small.txt"))
+        assertEquals(5L, fs.stat("$base/small.txt")?.size)
+    }
+
+    @Test
     fun `a dropped connection fails in plain words, never with a raw library error`() {
         // The app replaces a stale connection only when it fails with RemoteException;
         // anything else escaped as a crash.
