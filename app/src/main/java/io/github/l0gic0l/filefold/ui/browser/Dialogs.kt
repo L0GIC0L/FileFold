@@ -419,7 +419,7 @@ private fun CompressDialog(dialog: BrowserDialog.Compress, onDismiss: () -> Unit
                 }
                 Text(
                     when (format) {
-                        ArchiveFormat.ZIP -> "Opens everywhere. The safe default."
+                        ArchiveFormat.ZIP -> if (password.isEmpty()) "Opens everywhere. The safe default." else "Opens in most archive apps."
                         ArchiveFormat.SEVEN_Z -> "Smallest files, slower to create. Needs a 7-Zip compatible app."
                         ArchiveFormat.TAR -> "Bundles files without compressing them."
                         ArchiveFormat.TAR_GZ -> "Common on Linux. Fast, with good compression."
