@@ -21,7 +21,18 @@ import java.io.File
  * ViewModel, so edits survive folding, unfolding and rotation; the editor view
  * on screen attaches to it and detaches when it goes away.
  */
-class EditorSession(val file: File, val readOnly: Boolean, private val format: TextDocument.Decoded) : TextWatcher {
+class EditorSession(
+    val file: File,
+    val readOnly: Boolean,
+    private val format: TextDocument.Decoded,
+    /** For a file on a network drive, where [file] is only a copy: sends the saved copy back. */
+    private val drive: Drive? = null,
+) : TextWatcher {
+
+    /** The drive a file came from. [save] is told whether to overwrite changes made there meanwhile. */
+    class Drive(val title: String, val save: suspend (overwrite: Boolean) -> Unit)
+
+    val driveTitle: String? get() = drive?.title
 
     private var savedText: String = format.text
     /** The text while no view is attached; the attached view holds the live copy. */
@@ -231,14 +242,17 @@ class EditorSession(val file: File, val readOnly: Boolean, private val format: T
         refreshState()
     }
 
-    suspend fun save() {
+    suspend fun save(overwrite: Boolean = false) {
         if (readOnly) return
         saving = true
         try {
             val snapshot = text.toString()
+            // Marked before the write: a drive can be slow, and what is typed meanwhile is not saved yet.
+            val state = history.markSaved()
             withContext(Dispatchers.IO) { TextDocument.save(file, snapshot, format) }
+            drive?.save?.invoke(overwrite)
             savedText = snapshot
-            savedState = history.markSaved()
+            savedState = state
             refreshState()
         } finally {
             saving = false

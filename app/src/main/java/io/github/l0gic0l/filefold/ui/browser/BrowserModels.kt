@@ -123,6 +123,9 @@ sealed interface Clipboard {
     }
 }
 
+/** What to do with pasted items whose names are already taken. */
+enum class PasteChoice { KEEP_BOTH, REPLACE, SKIP }
+
 /** A snackbar message, optionally with one action such as "Undo". */
 data class UiMessage(val text: String, val actionLabel: String? = null, val action: (() -> Unit)? = null)
 
@@ -153,6 +156,17 @@ sealed interface BrowserDialog {
 
     /** CRC32, MD5 and SHA checksums of one file. */
     data class Checksums(val file: File) : BrowserDialog
+
+    /** Some of what is being pasted has the same name as something already there. */
+    data class PasteClash(
+        val names: List<String>,
+        /** How many of [names] are files that may be replaced; folders never are. */
+        val replaceable: Int,
+        /** How many items are being pasted in all. */
+        val total: Int,
+        val oldGoToTrash: Boolean,
+        val onChoose: (PasteChoice) -> Unit,
+    ) : BrowserDialog
     data class Compress(val files: List<File>, val suggestedName: String) : BrowserDialog
 
     /**
@@ -179,6 +193,9 @@ sealed interface BrowserDialog {
 
     /** A drive's server presented a different identity from the one remembered. */
     data class IdentityChanged(val server: io.github.l0gic0l.filefold.remote.RemoteServer, val newFingerprint: String) : BrowserDialog
+
+    /** The file being saved to a drive was changed there by someone else meanwhile. */
+    data class ChangedOnDrive(val fileName: String, val onOverwrite: () -> Unit) : BrowserDialog
 
     /** The open file has unsaved edits and the user is about to leave it. */
     data class UnsavedChanges(val fileName: String, val onSave: () -> Unit, val onDiscard: () -> Unit) : BrowserDialog

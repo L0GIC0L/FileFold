@@ -71,6 +71,49 @@ class FileOpsTest {
     }
 
     @Test
+    fun `replacing swaps files in place, never folders or anything not asked for`() {
+        val sources = listOf(write("from/a.txt", "new a"), write("from/b.txt", "new b"), write("from/dir/x.txt", "new x").parentFile!!)
+        write("to/a.txt", "old a")
+        write("to/b.txt", "old b")
+        write("to/dir/x.txt", "old x")
+        val to = File(tmp.root, "to")
+        val discarded = ArrayList<String>()
+        val replace = FileOps.Replace(setOf("a.txt", "dir")) { discarded += it.readText(); it.delete() }
+
+        val copied = FileOps.copy(sources, to, Progress(), replace)
+        assertEquals(listOf("a.txt", "b (1).txt", "dir (1)"), copied.map { it.name })
+        assertEquals("new a", File(to, "a.txt").readText())
+        assertEquals("old b", File(to, "b.txt").readText())
+        assertEquals("old x", File(to, "dir/x.txt").readText())
+        assertEquals(listOf("old a"), discarded)
+
+        assertEquals(listOf("a.txt"), FileOps.move(sources.take(1), to, Progress(), replace).map { it.name })
+        assertFalse(sources[0].exists())
+        assertFalse(File(to, "a (1).txt").exists())
+    }
+
+    @Test
+    fun `replacing never discards the very file being copied`() {
+        val a = write("a.txt", "a")
+        val made = FileOps.copy(listOf(a), a.parentFile!!, Progress(), FileOps.Replace(setOf("a.txt")) { it.delete() })
+        assertEquals("a (1).txt", made.single().name)
+        assertEquals("a", a.readText())
+    }
+
+    @Test
+    fun `cancelling a replacing copy keeps the old file`() {
+        val source = write("from/a.txt", "x".repeat(300_000))
+        val old = write("to/a.txt", "old")
+        lateinit var progress: Progress
+        progress = Progress(isActive = { progress.done == 0L })
+        assertThrows(CancellationException::class.java) {
+            FileOps.copy(listOf(source), old.parentFile!!, progress, FileOps.Replace(setOf("a.txt")) { it.delete() })
+        }
+        assertEquals("old", old.readText())
+        assertEquals(listOf("a.txt"), old.parentFile!!.list()!!.toList())
+    }
+
+    @Test
     fun `a folder cannot be copied or moved into itself`() {
         write("src/sub/b.txt")
         val src = File(tmp.root, "src")

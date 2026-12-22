@@ -60,8 +60,11 @@ Android 17 (API 37) and runs on Android 11 (API 30) and newer.
   and a drive, and between drives; a move within one drive is a rename on the
   server, so nothing is sent over the network. Rename, new folder and delete
   work too. Drives have no trash, and the delete dialog says so.
-- Tap a file to view it: it is downloaded (up to 64 MB) and shown read-only in
-  the same viewers as files on the phone.
+- Tap a file to view it: it is downloaded (up to 64 MB) and shown in the same
+  viewers as files on the phone.
+- **Edit in place:** text files open in the editor, and **Save** sends them
+  back to the drive, keeping their owner and permissions there. If the file was
+  changed on the drive since you opened it, FileFold asks before overwriting.
 - **SSH keys:** an SFTP drive can sign in with a key instead of a password.
   Choose the key file, paste it, or let FileFold create a new Ed25519 key and
   copy its public half for the server's `~/.ssh/authorized_keys`. OpenSSH, PEM
@@ -146,7 +149,11 @@ Android 17 (API 37) and runs on Android 11 (API 30) and newer.
 - Copy, move, delete, rename, share, new folder and new text file.
 - Long jobs show a progress dialog that you can cancel at any point. A
   cancelled copy or archive never leaves a half-written file behind.
-- Name clashes never overwrite anything: the new file becomes `report (1).pdf`.
+- When something you paste is already there, FileFold asks: **Keep both** (the
+  new one becomes `report (1).pdf`), **Replace** or **Skip**. A replaced file
+  goes to the trash if that is on (drives have none), and only once the new one
+  has arrived whole. Folders are never replaced. Files pasted out of an archive
+  always keep both.
 
 **Archives**
 - Archives open like folders, so you can browse them without extracting.
@@ -159,13 +166,16 @@ Android 17 (API 37) and runs on Android 11 (API 30) and newer.
   next to the archive instead of wrapping it in a new folder.
 - APK, JAR, DOCX, XLSX and EPUB files are ZIP files inside. Open one and tap
   **Browse contents** to look inside it.
-- Password-protected 7z and RAR archives ask for the password.
+- Password-protected ZIP, 7z and RAR archives ask for the password. ZIP files
+  open with either kind of encryption, AES or the older ZipCrypto.
+- New ZIP and 7z archives can have a password. The contents are encrypted with
+  AES-256; the file names stay readable.
 - Archives that try to write outside the destination folder ("zip slip"
   attacks) are blocked.
 
 | Format | Browse and extract | Create |
 |---|:---:|:---:|
-| ZIP (also APK, JAR, DOCX, EPUB…) | ✓ | ✓ |
+| ZIP (including password-protected; also APK, JAR, DOCX, EPUB…) | ✓ | ✓ |
 | 7z (including password-protected) | ✓ | ✓ |
 | TAR, TAR.GZ / TGZ, TAR.BZ2, TAR.XZ | ✓ | ✓ |
 | RAR 4 and RAR 5 (including password-protected) | ✓ | — |
@@ -221,7 +231,7 @@ and close tab, **Ctrl+N** new folder, **Ctrl+H** hidden files, **Delete**,
 - A status bar shows the line, column, line count, encoding and line endings.
 - Saving keeps the file's encoding (UTF-8, UTF-16 or Windows-1252), its byte
   order mark and its Windows (CRLF) line endings exactly as they were. Saves
-  are atomic: the new text goes to a temporary file that then replaces the
+  on the phone are atomic: the new text goes to a temporary file that then replaces the
   original, so a crash mid-save cannot leave a half-written file.
 - With a hardware keyboard: **Ctrl+S** saves, **Ctrl+F** opens find, and
   **Ctrl+G** / **Ctrl+Shift+G** jump to the next or previous match.
@@ -325,12 +335,10 @@ app/src/main/java/io/github/l0gic0l/filefold/
 
 Everything that touches the disk lives in `core/` and `archive/`, which have
 no Android dependencies, so the tests run in seconds on any computer. The
-archive work uses Apache Commons Compress, XZ for Java, and junrar.
+archive work uses Apache Commons Compress, XZ for Java, junrar, and Zip4j for ZIP files with a password.
 
 ## Known limitations
 
-- Password-protected ZIP files are listed but cannot be extracted. Commons
-  Compress does not support ZIP encryption.
 - Files over 5 MB are too large for the editor. They open in another app instead.
 - Archives are read-only: you can create new ones, but not add files to an
   existing archive.
@@ -338,8 +346,10 @@ archive work uses Apache Commons Compress, XZ for Java, and junrar.
   WAV and similar). Other formats open in another app.
 - Password-protected PDFs open in another app.
 - A search stops at 2,000 matches and asks you to narrow it down.
-- On a network drive, files open read-only; copy one to the phone to edit it.
-  Search there filters the open folder rather than searching every folder
+- Only text files can be edited on a network drive. If the connection drops
+  during a save, the file there may be incomplete until you save again; your
+  edits stay in the editor.
+- On a network drive, search filters the open folder rather than searching every folder
   below it, which would take too long over the network, and pictures show
   icons rather than thumbnails.
 - SMB 1 is not supported, only SMB 2 and 3. Very old NAS boxes that offer

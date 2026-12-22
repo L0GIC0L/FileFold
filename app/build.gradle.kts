@@ -15,8 +15,8 @@ android {
         applicationId = "io.github.l0gic0l.filefold"
         minSdk = 30
         targetSdk = 37
-        versionCode = 5
-        versionName = "1.4.0"
+        versionCode = 6
+        versionName = "1.5.0"
     }
 
     signingConfigs {
@@ -100,6 +100,8 @@ dependencies {
     implementation(libs.commons.compress)
     implementation(libs.xz)
     implementation(libs.junrar)
+    // Password-protected ZIP files, which Commons Compress cannot read or write.
+    implementation(libs.zip4j)
     // Google's Material colour maths (Kotlin port): tonal palettes and harmonised colours.
     implementation(libs.material.color.utilities)
 

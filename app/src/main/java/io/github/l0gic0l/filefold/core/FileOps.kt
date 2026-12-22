@@ -129,19 +129,50 @@ object FileOps {
     fun countFiles(files: Collection<File>): Int =
         files.sumOf { if (isRealDirectory(it)) countFiles(it.listFiles()?.asList().orEmpty()) else 1 }
 
-    /** Copies [sources] into [destDir], renaming on conflict. Returns the created top-level files. */
-    fun copy(sources: List<File>, destDir: File, progress: Progress): List<File> {
+    /**
+     * Copies [sources] into [destDir], renaming on conflict unless [replace] says otherwise.
+     * Returns the created top-level files.
+     */
+    fun copy(sources: List<File>, destDir: File, progress: Progress, replace: Replace = Replace.None): List<File> {
         checkDestination(sources, destDir)
         progress.total = totalSize(sources, progress)
         return sources.map { source ->
             val target = uniqueTarget(destDir, source.name)
             copyRecursively(source, target, progress)
-            target
+            replace.settle(source, target)
         }
     }
 
-    /** Moves [sources] into [destDir], renaming on conflict. Returns the moved top-level files. */
-    fun move(sources: List<File>, destDir: File, progress: Progress): List<File> {
+    /**
+     * Which files a copy or move may replace: those called one of [names]. The new file first
+     * arrives whole under a name of its own; only then is the old one handed to [discard] and its
+     * name taken over, so a failure or cancel part way never costs the old file. Folders are
+     * never replaced.
+     */
+    class Replace(val names: Set<String>, private val discard: (File) -> Unit) {
+
+        /** Gives [arrived], the finished copy of [source], the name it was meant to have. */
+        fun settle(source: File, arrived: File): File =
+            if (source.absolutePath == File(arrived.parentFile, source.name).absolutePath) arrived else settle(source.name, arrived)
+
+        fun settle(name: String, arrived: File): File {
+            val old = File(arrived.parentFile, name)
+            if (name !in names || arrived.name == name || !arrived.isFile || !old.isFile) return arrived
+            discard(old)
+            if (!arrived.renameTo(old)) throw IOException("The new \"$name\" was saved as \"${arrived.name}\"")
+            return old
+        }
+
+        companion object {
+            val None = Replace(emptySet()) {}
+        }
+    }
+
+    /**
+     * Moves [sources] into [destDir], renaming on conflict unless [replace] says otherwise.
+     * Returns the moved top-level files.
+     */
+    fun move(sources: List<File>, destDir: File, progress: Progress, replace: Replace = Replace.None): List<File> {
         checkDestination(sources, destDir)
         val moved = ArrayList<File>(sources.size)
         // A rename is instant when source and destination share a volume, so try
@@ -155,14 +186,14 @@ object FileOps {
             }
             val target = uniqueTarget(destDir, source.name)
             progress.start(source.name)
-            if (source.renameTo(target)) moved += target else needCopy += source to target
+            if (source.renameTo(target)) moved += replace.settle(source, target) else needCopy += source to target
         }
         if (needCopy.isNotEmpty()) {
             progress.total = totalSize(needCopy.map { it.first }, progress)
             for ((source, target) in needCopy) {
                 copyRecursively(source, target, progress)
                 deleteRecursively(source, Progress.None)
-                moved += target
+                moved += replace.settle(source, target)
             }
         }
         return moved

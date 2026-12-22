@@ -7,6 +7,11 @@ import com.github.junrar.exception.WrongPasswordException
 import io.github.l0gic0l.filefold.core.FileOps
 import io.github.l0gic0l.filefold.core.Progress
 import io.github.l0gic0l.filefold.core.copyTo
+import net.lingala.zip4j.exception.ZipException
+import net.lingala.zip4j.io.outputstream.ZipOutputStream
+import net.lingala.zip4j.model.ZipParameters
+import net.lingala.zip4j.model.enums.AesKeyStrength
+import net.lingala.zip4j.model.enums.EncryptionMethod
 import org.apache.commons.compress.PasswordRequiredException
 import org.apache.commons.compress.archivers.ArchiveInputStream
 import org.apache.commons.compress.archivers.ar.ArArchiveInputStream
@@ -39,6 +44,7 @@ import java.io.InputStream
 import java.io.OutputStream
 import java.io.RandomAccessFile
 import java.nio.file.Files
+import net.lingala.zip4j.ZipFile as EncryptedZip
 
 /** One entry as stored in an archive. [path] uses forward slashes and never starts with one. */
 data class ArchiveEntryInfo(
@@ -116,6 +122,10 @@ object Archives {
             list(file, format, password).filter { !it.isDirectory && wanted(it.path) }.sumOf { it.size.coerceAtLeast(0) }
         }
 
+        // Settled before anything is written, so a second try with the right password does not
+        // leave numbered duplicates of files that needed none.
+        if (format == ArchiveFormat.ZIP) checkZipPassword(file, password, wanted)
+
         var written = 0
         visit(file, format, password, readsData = true, rawProgress = if (countRaw) progress else null) { info, open ->
             progress.ensureActive()
@@ -153,12 +163,18 @@ object Archives {
         if (!found) throw IOException("\"$entryPath\" was not found in the archive")
     }
 
-    /** Packs [sources] (files and folders) into a new archive at [output]. */
-    fun create(output: File, format: ArchiveFormat, sources: List<File>, progress: Progress = Progress.None) {
+    /**
+     * Packs [sources] (files and folders) into a new archive at [output]. With a [password] the
+     * contents are encrypted with AES-256; the names of the files stay readable.
+     */
+    fun create(output: File, format: ArchiveFormat, sources: List<File>, progress: Progress = Progress.None, password: String? = null) {
         require(format.canCreate) { "${format.label} archives cannot be created" }
+        require(password == null || format.canEncrypt) { "${format.label} archives cannot have a password" }
         progress.total = FileOps.totalSize(sources, progress)
         try {
             when (format) {
+                ArchiveFormat.ZIP if password != null -> createEncryptedZip(output, sources, password, progress)
+
                 ArchiveFormat.ZIP -> ZipArchiveOutputStream(output).use { zip ->
                     walk(sources, output) { file, name ->
                         zip.putArchiveEntry(ZipArchiveEntry(file, if (file.isDirectory) "$name/" else name))
@@ -167,7 +183,7 @@ object Archives {
                     }
                 }
 
-                ArchiveFormat.SEVEN_Z -> SevenZOutputFile(output).use { sevenZ ->
+                ArchiveFormat.SEVEN_Z -> SevenZOutputFile(output, password?.toCharArray()).use { sevenZ ->
                     sevenZ.setContentMethods(listOf(SevenZMethodConfiguration(SevenZMethod.LZMA2, LZMA2Options(LZMA_PRESET))))
                     val sink = object : OutputStream() {
                         override fun write(b: Int) = sevenZ.write(b)
@@ -216,7 +232,7 @@ object Archives {
     ) {
         try {
             when {
-                format == ArchiveFormat.ZIP -> visitZip(file, visitor)
+                format == ArchiveFormat.ZIP -> visitZip(file, password, visitor)
                 format == ArchiveFormat.SEVEN_Z -> visitSevenZ(file, password, visitor)
                 format == ArchiveFormat.RAR -> visitRar(file, password, readsData, visitor)
                 format.isSingleFile -> visitSingleFile(file, format, rawProgress, visitor)
@@ -227,26 +243,96 @@ object Archives {
         }
     }
 
-    private fun visitZip(file: File, visitor: (ArchiveEntryInfo, () -> InputStream) -> Boolean) {
-        ZipFile.builder().setFile(file).get().use { zip ->
-            for (entry in zip.entries) {
-                if (entry.isUnixSymlink) continue
-                val encrypted = entry.generalPurposeBit.usesEncryption()
-                val info = ArchiveEntryInfo(
-                    path = entry.name,
-                    isDirectory = entry.isDirectory,
-                    size = entry.size,
-                    compressedSize = entry.compressedSize,
-                    modified = entry.time.coerceAtLeast(0),
-                    encrypted = encrypted,
+    private fun createEncryptedZip(output: File, sources: List<File>, password: String, progress: Progress) {
+        ZipOutputStream(output.outputStream().buffered(), password.toCharArray()).use { zip ->
+            walk(sources, output) { file, name ->
+                zip.putNextEntry(
+                    ZipParameters().apply {
+                        fileNameInZip = if (file.isDirectory) "$name/" else name
+                        setLastModifiedFileTime(file.lastModified())
+                        if (file.isFile) {
+                            entrySize = file.length()
+                            isEncryptFiles = true
+                            encryptionMethod = EncryptionMethod.AES
+                            aesKeyStrength = AesKeyStrength.KEY_STRENGTH_256
+                        }
+                    },
                 )
-                val proceed = visitor(info) {
-                    if (encrypted) throw IOException("Password protected ZIP archives are not supported")
-                    if (!zip.canReadEntryData(entry)) throw IOException("\"${entry.name}\" uses an unsupported compression method")
-                    zip.getInputStream(entry)
-                }
-                if (!proceed) break
+                if (file.isFile) file.inputStream().use { it.copyTo(zip, progress) }
+                zip.closeEntry()
             }
+        }
+    }
+
+    /** Reads the smallest encrypted entry that is [wanted] to the end, which proves [password] right or wrong. */
+    private fun checkZipPassword(file: File, password: String?, wanted: (String) -> Boolean) {
+        EncryptedZip(file, password?.toCharArray()).use { zip ->
+            val headers = zipCall(password) { zip.fileHeaders }
+            val index = headers.indices
+                .filter { headers[it].isEncrypted && !headers[it].isDirectory && normalizeEntryPath(headers[it].fileName)?.let(wanted) == true }
+                .minByOrNull { headers[it].uncompressedSize } ?: return
+            openEncrypted(zip, index, password).use { it.copyTo(NullOutputStream) }
+        }
+    }
+
+    /**
+     * Opens the entry at [index] of the archive's directory. By position rather than by name, as
+     * the two ZIP libraries may read an old archive's non-English names differently.
+     */
+    private fun openEncrypted(zip: EncryptedZip, index: Int, password: String?): InputStream {
+        if (password == null) throw ArchivePasswordException(wrongPassword = false)
+        val input = zipCall(password) { zip.getInputStream(zip.fileHeaders[index]) }
+        return object : FilterInputStream(input) {
+            override fun read(): Int = zipCall(password) { super.read() }
+            override fun read(b: ByteArray, off: Int, len: Int): Int = zipCall(password) { super.read(b, off, len) }
+        }
+    }
+
+    /** With the older ZIP encryption a wrong password can slip through and only show as damaged data. */
+    private inline fun <T> zipCall(password: String?, block: () -> T): T = try {
+        block()
+    } catch (e: ZipException) {
+        when (e.type) {
+            ZipException.Type.UNKNOWN_COMPRESSION_METHOD, ZipException.Type.UNSUPPORTED_ENCRYPTION ->
+                throw IOException("This ZIP archive uses a compression or encryption method that is not supported", e)
+            else -> if (password != null) throw ArchivePasswordException(wrongPassword = true) else throw e
+        }
+    } catch (e: ArchivePasswordException) {
+        throw e
+    } catch (e: IOException) {
+        if (password != null) throw ArchivePasswordException(wrongPassword = true) else throw e
+    }
+
+    private fun visitZip(file: File, password: String?, visitor: (ArchiveEntryInfo, () -> InputStream) -> Boolean) {
+        // Opened only when an encrypted entry's data is asked for.
+        val encryptedZip = lazy { EncryptedZip(file, password?.toCharArray()) }
+        try {
+            ZipFile.builder().setFile(file).get().use { zip -> visitZipEntries(zip, encryptedZip, password, visitor) }
+        } finally {
+            if (encryptedZip.isInitialized()) encryptedZip.value.close()
+        }
+    }
+
+    private fun visitZipEntries(
+        zip: ZipFile, encryptedZip: Lazy<EncryptedZip>, password: String?, visitor: (ArchiveEntryInfo, () -> InputStream) -> Boolean,
+    ) {
+        for ((index, entry) in zip.entries.asSequence().withIndex()) {
+            if (entry.isUnixSymlink) continue
+            val encrypted = entry.generalPurposeBit.usesEncryption()
+            val info = ArchiveEntryInfo(
+                path = entry.name,
+                isDirectory = entry.isDirectory,
+                size = entry.size,
+                compressedSize = entry.compressedSize,
+                modified = entry.time.coerceAtLeast(0),
+                encrypted = encrypted,
+            )
+            val proceed = visitor(info) visitor@{
+                if (encrypted) return@visitor openEncrypted(encryptedZip.value, index, password)
+                if (!zip.canReadEntryData(entry)) throw IOException("\"${entry.name}\" uses an unsupported compression method")
+                zip.getInputStream(entry)
+            }
+            if (!proceed) break
         }
     }
 

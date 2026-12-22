@@ -1,6 +1,9 @@
 package io.github.l0gic0l.filefold.archive
 
 import io.github.l0gic0l.filefold.core.Progress
+import net.lingala.zip4j.model.ZipParameters
+import net.lingala.zip4j.model.enums.CompressionMethod
+import net.lingala.zip4j.model.enums.EncryptionMethod
 import org.apache.commons.compress.archivers.sevenz.SevenZOutputFile
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -185,6 +188,65 @@ class ArchivesTest {
     }
 
     @Test
+    fun `archives made with a password round trip and need it`() {
+        val tree = sampleTree()
+        val expected = snapshot(tree)
+        for (format in ArchiveFormat.creatable.filter { it.canEncrypt }) {
+            val archive = File(tmp.root, "locked.${format.extension}")
+            val progress = Progress()
+            Archives.create(archive, format, listOf(tree), progress, password = "pässword 1")
+            assertEquals("$format progress", progress.total, progress.done)
+            assertTrue(Archives.list(archive, format).any { it.path == "project/docs/naïve café.txt" })
+
+            val dest = tmp.newFolder("locked-${format.name}")
+            assertFalse(assertThrows(ArchivePasswordException::class.java) { Archives.extract(archive, format, dest) }.wrongPassword)
+            assertTrue(
+                assertThrows(ArchivePasswordException::class.java) { Archives.extract(archive, format, dest, password = "nope") }.wrongPassword,
+            )
+            assertTrue("$format left files behind", dest.walk().none { it.isFile })
+
+            assertEquals(4, Archives.extract(archive, format, dest, password = "pässword 1"))
+            assertEquals("$format contents", expected, snapshot(File(dest, "project")))
+
+            val preview = File(tmp.root, "preview-${format.name}.md")
+            Archives.extractEntry(archive, format, "project/docs/guide/intro.md", preview, "pässword 1")
+            assertEquals("# Intro\n", preview.readText())
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            Archives.create(File(tmp.root, "x.tar"), ArchiveFormat.TAR, listOf(tree), password = "p")
+        }
+    }
+
+    /** The older ZIP encryption lets one wrong password in 256 past its first check; none may get through here. */
+    @Test
+    fun `zip files with the older encryption open with the right password only`() {
+        val source = File(tmp.root, "secret.txt").apply { writeText("classified ".repeat(50)) }
+        val plain = File(tmp.root, "plain.txt").apply { writeText("open to all") }
+        for (method in listOf(CompressionMethod.DEFLATE, CompressionMethod.STORE)) {
+            val archive = File(tmp.root, "old-$method.zip")
+            net.lingala.zip4j.ZipFile(archive, "hunter2".toCharArray()).use { zip ->
+                zip.addFile(plain)
+                zip.addFile(source, ZipParameters().apply {
+                    compressionMethod = method
+                    isEncryptFiles = true
+                    encryptionMethod = EncryptionMethod.ZIP_STANDARD
+                })
+            }
+            val dest = tmp.newFolder("old-$method")
+            repeat(600) { n ->
+                val e = assertThrows(ArchivePasswordException::class.java) {
+                    Archives.extract(archive, ArchiveFormat.ZIP, dest, password = "wrong$n")
+                }
+                assertTrue(e.wrongPassword)
+            }
+            assertEquals("nothing is written for a wrong password", 0, dest.list()!!.size)
+            assertEquals(1, Archives.extract(archive, ArchiveFormat.ZIP, dest, only = listOf("plain.txt")))
+            assertEquals(1, Archives.extract(archive, ArchiveFormat.ZIP, dest, password = "hunter2", only = listOf("secret.txt")))
+            assertEquals(source.readText(), File(dest, "secret.txt").readText())
+        }
+    }
+
+    @Test
     fun `cancelling mid way leaves no archive behind`() {
         val tree = sampleTree()
         val archive = File(tmp.root, "cancelled.zip")
@@ -192,6 +254,12 @@ class ArchivesTest {
         progress = Progress(isActive = { progress.done == 0L })
 
         assertThrows(CancellationException::class.java) { Archives.create(archive, ArchiveFormat.ZIP, listOf(tree), progress) }
+        assertFalse(archive.exists())
+
+        progress = Progress(isActive = { progress.done == 0L })
+        assertThrows(CancellationException::class.java) {
+            Archives.create(archive, ArchiveFormat.ZIP, listOf(tree), progress, password = "p")
+        }
         assertFalse(archive.exists())
     }
 

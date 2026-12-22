@@ -117,6 +117,63 @@ abstract class RemoteFsContract {
     }
 
     @Test
+    fun `replacing works in every direction and leaves folders alone`() = connected { fs ->
+        val local = tmp.newFolder("local")
+        val a = File(local, "a.txt").apply { writeText("from phone") }
+        val dir = File(local, "dir").apply { mkdir() }
+        fs.mkdir("$base/src")
+        fs.mkdir("$base/dest")
+        fs.mkdir("$base/dest/dir")
+        fs.writeText("$base/dest/a.txt", "old")
+        fun names() = fs.list("$base/dest").map { it.name }.sorted()
+
+        val up = RemoteTransfers.upload(fs, listOf(a, dir), "$base/dest", Progress(), setOf("a.txt", "dir"))
+        assertEquals(listOf("$base/dest/a.txt", "$base/dest/dir (1)"), up)
+        assertEquals("from phone", fs.readText("$base/dest/a.txt"))
+        assertEquals(listOf("a.txt", "dir", "dir (1)"), names())
+
+        fs.writeText("$base/src/a.txt", "from drive")
+        val source = listOf(fs.stat("$base/src/a.txt")!!)
+        RemoteTransfers.copyBetween(fs, source, fs, "$base/dest", tmp.root, Progress(), setOf("a.txt"))
+        assertEquals("from drive", fs.readText("$base/dest/a.txt"))
+
+        val replace = io.github.l0gic0l.filefold.core.FileOps.Replace(setOf("a.txt")) { it.delete() }
+        assertEquals(listOf(a), RemoteTransfers.download(fs, source, local, Progress(), replace))
+        assertEquals("from drive", a.readText())
+
+        fs.writeText("$base/dest/a.txt", "old again")
+        assertEquals(listOf("$base/dest/a.txt"), RemoteTransfers.move(fs, source, "$base/dest", Progress(), setOf("a.txt")))
+        assertEquals("from drive", fs.readText("$base/dest/a.txt"))
+        assertNull(fs.stat("$base/src/a.txt"))
+        assertEquals(listOf("a.txt", "dir", "dir (1)"), names())
+    }
+
+    @Test
+    fun `an edited file is saved back, but not over someone else's change unasked`() = connected { fs ->
+        val path = "$base/notes.txt"
+        val edited = tmp.newFile("notes.txt")
+        fs.writeText(path, "a longer first version")
+        val opened = fs.stat(path)!!
+
+        edited.writeText("mine")
+        val saved = RemoteTransfers.saveBack(fs, edited, path, opened)
+        assertEquals("mine", fs.readText(path))
+        assertEquals(fs.stat(path), saved)
+        edited.writeText("mine, again")
+        RemoteTransfers.saveBack(fs, edited, path, saved)
+        assertEquals("mine, again", fs.readText(path))
+
+        fs.writeText(path, "someone else was here")
+        assertThrows(ChangedOnDriveException::class.java) { RemoteTransfers.saveBack(fs, edited, path, saved) }
+        assertEquals("someone else was here", fs.readText(path))
+        RemoteTransfers.saveBack(fs, edited, path, null)
+        assertEquals("mine, again", fs.readText(path))
+
+        fs.delete(fs.stat(path)!!)
+        assertThrows(ChangedOnDriveException::class.java) { RemoteTransfers.saveBack(fs, edited, path, saved) }
+    }
+
+    @Test
     fun `a cancelled download leaves no partial file`() = connected { fs ->
         fs.writeText("$base/big.txt", "x".repeat(300_000))
         val dest = tmp.newFolder("dest")

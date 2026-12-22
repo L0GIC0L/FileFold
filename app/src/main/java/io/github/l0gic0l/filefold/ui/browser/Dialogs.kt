@@ -97,7 +97,8 @@ fun BrowserDialogs(vm: BrowserViewModel) {
         )
         is BrowserDialog.BatchRename -> BatchRenameDialog(d, close) { steps -> vm.batchRename(steps); close() }
         is BrowserDialog.Checksums -> ChecksumsDialog(d.file, close)
-        is BrowserDialog.Compress -> CompressDialog(d, close) { name, format -> vm.compress(d.files, name, format); close() }
+        is BrowserDialog.Compress -> CompressDialog(d, close) { name, format, password -> vm.compress(d.files, name, format, password); close() }
+        is BrowserDialog.PasteClash -> PasteClashDialog(d, close)
         is BrowserDialog.Extract -> ExtractDialog(d, close) { folder -> vm.confirmExtract(d, folder); close() }
         is BrowserDialog.Password -> PasswordDialog(d)
         is BrowserDialog.AutoSort -> AutoSortDialog(vm.settings.autoSort, close) { mode, moveFolders ->
@@ -137,6 +138,13 @@ fun BrowserDialogs(vm: BrowserViewModel) {
                 }
             },
             confirmButton = { TextButton(onClick = { vm.runAutoSort(d.plan); close() }) { Text("Sort") } },
+            dismissButton = { TextButton(onClick = close) { Text("Cancel") } },
+        )
+        is BrowserDialog.ChangedOnDrive -> AlertDialog(
+            onDismissRequest = close,
+            title = { Text("Overwrite the drive's version?") },
+            text = { Text("\"${d.fileName}\" was changed or removed on the drive since you opened it. Saving replaces that version with yours.") },
+            confirmButton = { TextButton(onClick = d.onOverwrite) { Text("Overwrite", color = MaterialTheme.colorScheme.error) } },
             dismissButton = { TextButton(onClick = close) { Text("Cancel") } },
         )
         is BrowserDialog.EditServer -> EditServerDialog(vm, d.server, close)
@@ -383,15 +391,17 @@ fun NameDialog(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun CompressDialog(dialog: BrowserDialog.Compress, onDismiss: () -> Unit, onConfirm: (String, ArchiveFormat) -> Unit) {
+private fun CompressDialog(dialog: BrowserDialog.Compress, onDismiss: () -> Unit, onConfirm: (String, ArchiveFormat, String?) -> Unit) {
     var name by remember { mutableStateOf(dialog.suggestedName) }
     var format by remember { mutableStateOf(ArchiveFormat.ZIP) }
+    var password by remember { mutableStateOf("") }
+    var showPassword by remember { mutableStateOf(false) }
     val error = FileOps.validateName(name.trim())
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(if (dialog.files.size == 1) "Compress \"${dialog.files.single().name}\"" else "Compress ${dialog.files.size} items") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it },
@@ -420,9 +430,25 @@ private fun CompressDialog(dialog: BrowserDialog.Compress, onDismiss: () -> Unit
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                if (format.canEncrypt) {
+                    SecretField(
+                        "Password (optional)", password, { password = it }, showPassword, { showPassword = !showPassword },
+                        supporting = when {
+                            password.isEmpty() -> "Leave empty for no password"
+                            format == ArchiveFormat.ZIP ->
+                                "AES-256. File names stay visible. Windows needs an app such as 7-Zip to open it. A lost password cannot be recovered."
+                            else -> "AES-256. File names stay visible. A lost password cannot be recovered."
+                        },
+                    )
+                }
             }
         },
-        confirmButton = { TextButton(onClick = { onConfirm(name.trim(), format) }, enabled = error == null) { Text("Compress") } },
+        confirmButton = {
+            TextButton(
+                onClick = { onConfirm(name.trim(), format, password.takeIf { it.isNotEmpty() && format.canEncrypt }) },
+                enabled = error == null,
+            ) { Text("Compress") }
+        },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
 }
@@ -474,6 +500,57 @@ private fun ExtractDialog(dialog: BrowserDialog.Extract, onDismiss: () -> Unit, 
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
+}
+
+@Composable
+private fun PasteClashDialog(dialog: BrowserDialog.PasteClash, onDismiss: () -> Unit) {
+    var choice by remember { mutableStateOf(PasteChoice.KEEP_BOTH) }
+    val count = dialog.names.size
+    val folders = count - dialog.replaceable
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (count == 1) "\"${dialog.names.single()}\" is already here" else "$count items are already here") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                if (count > 1) {
+                    Text(
+                        dialog.names.take(3).joinToString(", ") + if (count > 3) " and ${count - 3} more" else "",
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Spacer(Modifier.padding(4.dp))
+                }
+                ClashOption(PasteChoice.KEEP_BOTH, choice, "Keep both", "The new one gets a number, like \"name (1)\".") { choice = it }
+                if (dialog.replaceable > 0) {
+                    val old = if (dialog.oldGoToTrash) "Old files go to the trash." else "Old files are deleted for good."
+                    ClashOption(
+                        PasteChoice.REPLACE, choice, "Replace",
+                        if (folders > 0) "$old Folders are not replaced; both are kept." else old,
+                    ) { choice = it }
+                }
+                ClashOption(
+                    PasteChoice.SKIP, choice, "Skip",
+                    if (dialog.total > count) "Paste only the items that are not here yet." else "Leave everything as it is.",
+                ) { choice = it }
+            }
+        },
+        confirmButton = { TextButton(onClick = { dialog.onChoose(choice) }) { Text("Continue") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+}
+
+@Composable
+private fun ClashOption(option: PasteChoice, chosen: PasteChoice, title: String, detail: String, onChoose: (PasteChoice) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().selectable(option == chosen, role = Role.RadioButton, onClick = { onChoose(option) }).padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        RadioButton(option == chosen, onClick = null)
+        Column(Modifier.padding(start = 12.dp)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge)
+            Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
 }
 
 @Composable

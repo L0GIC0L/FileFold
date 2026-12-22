@@ -332,7 +332,14 @@ private fun readKeyFile(context: Context, uri: Uri): String? = try {
 
 /** A password or passphrase, hidden unless the eye is tapped. */
 @Composable
-private fun SecretField(label: String, value: String, onChange: (String) -> Unit, show: Boolean, onToggleShow: () -> Unit) = OutlinedTextField(
+internal fun SecretField(
+    label: String,
+    value: String,
+    onChange: (String) -> Unit,
+    show: Boolean,
+    onToggleShow: () -> Unit,
+    supporting: String = "Kept encrypted on this phone",
+) = OutlinedTextField(
     value = value,
     onValueChange = onChange,
     label = { Text(label) },
@@ -344,7 +351,7 @@ private fun SecretField(label: String, value: String, onChange: (String) -> Unit
             Icon(if (show) Icons.Default.VisibilityOff else Icons.Default.Visibility, if (show) "Hide" else "Show")
         }
     },
-    supportingText = { Text("Kept encrypted on this phone") },
+    supportingText = { Text(supporting) },
     modifier = Modifier.fillMaxWidth(),
 )
 

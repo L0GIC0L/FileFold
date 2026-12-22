@@ -176,7 +176,7 @@ private fun EditorTopBar(
     val settings = vm.settings
     DetailTopBar(
         title = (if (editor.isDirty) "• " else "") + editor.file.name,
-        subtitle = if (editor.readOnly) "Read only" else null,
+        subtitle = if (editor.readOnly) "Read only" else editor.driveTitle?.let { "On $it" },
         showBack = showBack,
         onBack = onBack,
         insideTabletopControls = inTabletopControls,

@@ -6,6 +6,9 @@ import java.io.File
 import java.io.IOException
 import java.nio.file.Files
 
+/** A file on a drive is no longer the one that was opened: someone else changed or removed it meanwhile. */
+class ChangedOnDriveException(name: String) : IOException("\"$name\" has changed on the drive since you opened it")
+
 /** Copying between the phone and a network drive, and work on whole folders of a drive. */
 object RemoteTransfers {
 
@@ -22,13 +25,15 @@ object RemoteTransfers {
         return total
     }
 
-    /** Copies [entries] from the drive into [destDir], never overwriting. Returns what was created there. */
-    fun download(fs: RemoteFs, entries: List<RemoteEntry>, destDir: File, progress: Progress): List<File> {
+    /** Copies [entries] from the drive into [destDir], replacing only what [replace] allows. Returns what was created there. */
+    fun download(
+        fs: RemoteFs, entries: List<RemoteEntry>, destDir: File, progress: Progress, replace: FileOps.Replace = FileOps.Replace.None,
+    ): List<File> {
         if (!destDir.isDirectory) throw IOException("Destination folder no longer exists")
         if (progress.total == 0L) progress.total = totalSize(fs, entries, progress)
         return entries.map { entry ->
             val target = FileOps.uniqueTarget(destDir, entry.name)
-            downloadInto(fs, entry, target, progress)
+            replace.settle(entry.name, downloadInto(fs, entry, target, progress))
         }
     }
 
@@ -58,16 +63,33 @@ object RemoteTransfers {
         return saved
     }
 
-    /** Copies [files] from the phone into the drive folder [destDir], never overwriting. Returns the new paths. */
-    fun upload(fs: RemoteFs, files: List<File>, destDir: String, progress: Progress): List<String> {
+    /**
+     * Copies [files] from the phone into the drive folder [destDir]. Files there called one of
+     * [replace] are replaced, anything else gets a number. Returns the new paths.
+     */
+    fun upload(fs: RemoteFs, files: List<File>, destDir: String, progress: Progress, replace: Set<String> = emptySet()): List<String> {
         // What is already done was another step of the same job, such as extracting these files.
         progress.total = maxOf(progress.total, progress.done + FileOps.totalSize(files, progress))
         return files.map { file ->
             if (!file.exists()) throw IOException("\"${file.name}\" no longer exists")
             val target = uniquePath(fs, destDir, file.name)
             uploadInto(fs, file, target, progress)
-            target
+            settle(fs, destDir, file.name, target, replace)
         }
+    }
+
+    /**
+     * Gives the finished file at [arrived] the [name] it was meant to have, deleting the old file
+     * of that name if it is in [replace]. Folders are never replaced.
+     */
+    private fun settle(fs: RemoteFs, dir: String, name: String, arrived: String, replace: Set<String>): String {
+        val wanted = RemotePath.join(dir, name)
+        if (name !in replace || arrived == wanted) return arrived
+        val old = fs.stat(wanted)
+        if (old != null && old.isDirectory || fs.stat(arrived)?.isDirectory != false) return arrived
+        if (old != null) fs.delete(old)
+        fs.rename(arrived, wanted)
+        return wanted
     }
 
     private fun uploadInto(fs: RemoteFs, file: File, target: String, progress: Progress) {
@@ -85,6 +107,25 @@ object RemoteTransfers {
                 throw e
             }
         }
+    }
+
+    /**
+     * Puts an edited file back at [path], where [opened] is the entry it was read from; null to
+     * save whatever is there now. The file is rewritten in place rather than swapped for a new
+     * one, so that it keeps its owner and permissions on the server. [onWriting] is called just
+     * before the old contents go. Returns its new entry.
+     */
+    fun saveBack(fs: RemoteFs, edited: File, path: String, opened: RemoteEntry?, onWriting: () -> Unit = {}): RemoteEntry {
+        val name = RemotePath.name(path)
+        if (opened != null) {
+            val now = fs.stat(path)
+            if (now == null || now.size != opened.size || now.modified != opened.modified) throw ChangedOnDriveException(name)
+        }
+        onWriting()
+        edited.inputStream().use { fs.write(path, it) }
+        val saved = fs.stat(path)
+        if (saved?.size != edited.length()) throw IOException("\"$name\" did not arrive whole on the drive")
+        return saved
     }
 
     /** A name in [dir] that is free: "report.pdf", else "report (1).pdf", "report (2).pdf"… */
@@ -119,16 +160,18 @@ object RemoteTransfers {
 
     /**
      * Moves [entries] into [destDir] on the same drive. Moving a folder into itself is refused,
-     * and names already taken get a number. Returns the new paths.
+     * and names already taken get a number unless they are in [replace]. Returns the new paths.
      */
-    fun move(fs: RemoteFs, entries: List<RemoteEntry>, destDir: String, progress: Progress): List<String> = entries.map { entry ->
+    fun move(
+        fs: RemoteFs, entries: List<RemoteEntry>, destDir: String, progress: Progress, replace: Set<String> = emptySet(),
+    ): List<String> = entries.map { entry ->
         progress.ensureActive()
         progress.start(entry.name)
         if (entry.isDirectory && RemotePath.isWithin(destDir, entry.path)) throw IOException("Cannot put \"${entry.name}\" inside itself")
         if (RemotePath.parent(entry.path) == RemotePath.normalize(destDir)) return@map entry.path
         val target = uniquePath(fs, destDir, entry.name)
         fs.rename(entry.path, target)
-        target
+        settle(fs, destDir, entry.name, target, replace)
     }
 
     /**
@@ -137,13 +180,14 @@ object RemoteTransfers {
      */
     fun copyBetween(
         from: RemoteFs, entries: List<RemoteEntry>, to: RemoteFs, destDir: String, tempDir: File, progress: Progress,
+        replace: Set<String> = emptySet(),
     ): List<String> {
         val staging = File(tempDir, "transfer-${System.nanoTime()}").apply { mkdirs() }
         try {
             // Every byte travels twice: down to the phone, then up.
             progress.total = totalSize(from, entries, progress) * 2
             val local = download(from, entries, staging, progress)
-            return upload(to, local, destDir, progress)
+            return upload(to, local, destDir, progress, replace)
         } finally {
             staging.deleteRecursively()
         }

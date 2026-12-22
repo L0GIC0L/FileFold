@@ -31,6 +31,9 @@ enum class ArchiveFormat(val label: String, val extensions: List<String>, val ca
     /** True for formats that compress exactly one file and carry no file names of their own. */
     val isSingleFile: Boolean get() = this == GZ || this == BZ2 || this == XZ || this == LZMA || this == Z
 
+    /** True when a new archive of this format can be locked with a password. */
+    val canEncrypt: Boolean get() = this == ZIP || this == SEVEN_Z
+
     companion object {
         val creatable: List<ArchiveFormat> = entries.filter { it.canCreate }
 

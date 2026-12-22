@@ -38,6 +38,7 @@ import io.github.l0gic0l.filefold.core.TextDocument
 import io.github.l0gic0l.filefold.data.AppSettings
 import io.github.l0gic0l.filefold.data.SavedPane
 import io.github.l0gic0l.filefold.data.SettingsRepository
+import io.github.l0gic0l.filefold.remote.ChangedOnDriveException
 import io.github.l0gic0l.filefold.remote.IdentityChangedException
 import io.github.l0gic0l.filefold.remote.RemoteEntry
 import io.github.l0gic0l.filefold.remote.RemoteException
@@ -64,6 +65,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.async
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -1094,52 +1096,147 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun clearClipboard() {
-        // What another app shared is a copy only FileFold has; without this it would take up space for nothing.
-        val incoming = (clipboard as? Clipboard.Files)?.files.orEmpty().filter { it.path.startsWith("$appCache/$INCOMING_PREFIX") }
-        if (incoming.isNotEmpty()) viewModelScope.launch(Dispatchers.IO) { incoming.forEach { it.delete() } }
+        discardShared((clipboard as? Clipboard.Files)?.files.orEmpty())
         clipboard = null
+    }
+
+    /** What another app shared is a copy only FileFold has; unless deleted it would take up space for nothing. */
+    private fun discardShared(files: List<File>) {
+        val incoming = files.filter { it.path.startsWith("$appCache/$INCOMING_PREFIX") }
+        if (incoming.isNotEmpty()) viewModelScope.launch(Dispatchers.IO) { incoming.forEach { it.delete() } }
     }
 
     val canPaste: Boolean get() = clipboard != null && (location is Location.Disk || location is Location.Remote)
 
+    private var checkingPaste = false
+
+    /** Pastes into the current folder, asking first what to do about names that are already taken there. */
     fun paste() {
         val clip = clipboard ?: return
-        when (val loc = location) {
-            is Location.Disk -> pasteToDisk(clip, File(loc.path))
-            is Location.Remote -> pasteToDrive(clip, loc)
-            else -> Unit
+        val loc = location
+        if (!canPaste || checkingPaste) return
+        checkingPaste = true
+        viewModelScope.launch {
+            val clashes = try {
+                findClashes(clip, loc)
+            } catch (_: IOException) {
+                // The paste itself will run into the same trouble and explain it.
+                emptyMap()
+            } finally {
+                checkingPaste = false
+            }
+            if (clipboard !== clip) return@launch
+            if (clashes.isEmpty()) return@launch pasteInto(clip, loc, emptySet())
+            val replaceable = clashes.filterValues { it }.keys
+            dialog = BrowserDialog.PasteClash(clashes.keys.toList(), replaceable.size, clip.count, replacedGoToTrash(loc)) { choice ->
+                dialog = null
+                when (choice) {
+                    PasteChoice.KEEP_BOTH -> pasteInto(clip, loc, emptySet())
+                    PasteChoice.REPLACE -> pasteInto(clip, loc, replaceable)
+                    PasteChoice.SKIP -> pasteWithout(clashes.keys, clip, loc)
+                }
+            }
         }
     }
 
-    private fun pasteToDisk(clip: Clipboard, dest: File) {
+    private fun replacedGoToTrash(loc: Location) = settings.useTrash && loc is Location.Disk && !Trash.isInTrash(loc.path)
+
+    /**
+     * The names in [clip] already taken in [loc], each with whether it may be replaced: only a file
+     * by a file. Something pasted into the folder it is in does not clash with itself.
+     */
+    private suspend fun findClashes(clip: Clipboard, loc: Location): Map<String, Boolean> {
+        /** Name, whether it is a folder, and whether it is already in [loc]. */
+        val items: List<Triple<String, Boolean, Boolean>> = withContext(Dispatchers.IO) {
+            when (clip) {
+                is Clipboard.Files -> clip.files.map { Triple(it.name, it.isDirectory, loc is Location.Disk && it.parent == File(loc.path).path) }
+                is Clipboard.Remote -> clip.entries.map {
+                    val here = loc is Location.Remote && loc.serverId == clip.serverId && RemotePath.parent(it.path) == RemotePath.normalize(loc.path)
+                    Triple(it.name, it.isDirectory, here)
+                }
+                is Clipboard.Entries -> emptyList()
+            }
+        }.filter { !it.third }
+        if (items.isEmpty()) return emptyMap()
+        /** Whether what is there under each taken name is a folder. */
+        val taken: Map<String, Boolean> = when (loc) {
+            is Location.Disk -> withContext(Dispatchers.IO) {
+                items.map { File(loc.path, it.first) }.filter { it.exists() }.associate { it.name to it.isDirectory }
+            }
+            is Location.Remote -> withRemote(loc.serverId) { fs -> fs.list(loc.path) }.associate { it.name to it.isDirectory }
+            else -> emptyMap()
+        }
+        return items.filter { it.first in taken }.associate { (name, isFolder) -> name to (!isFolder && taken[name] == false) }
+    }
+
+    /** Pastes [clip] except for the items called one of [names], which stay where they are. */
+    private fun pasteWithout(names: Set<String>, clip: Clipboard, loc: Location) {
+        val rest = when (clip) {
+            is Clipboard.Files -> clip.copy(files = clip.files.filter { it.name !in names })
+            is Clipboard.Remote -> clip.copy(entries = clip.entries.filter { it.name !in names })
+            is Clipboard.Entries -> clip
+        }
+        if (rest.count == 0) return message("Nothing was pasted: every item was already there")
+        if (clip is Clipboard.Files) discardShared(clip.files.filter { it.name in names })
+        // A cut can be pasted once, and that is now. runTask takes it off the clipboard from here.
+        val cut = (clip as? Clipboard.Files)?.cut ?: (clip as? Clipboard.Remote)?.cut
+        if (cut == true && clipboard === clip) clipboard = rest
+        pasteInto(rest, loc, emptySet())
+    }
+
+    private fun pasteInto(clip: Clipboard, loc: Location, replace: Set<String>) = when (loc) {
+        is Location.Disk -> pasteToDisk(clip, File(loc.path), replace)
+        is Location.Remote -> pasteToDrive(clip, loc, replace)
+        else -> Unit
+    }
+
+    /** After files were replaced: shows the new contents of the one that is open, unless it has unsaved edits. */
+    private suspend fun reopenReplaced(names: Set<String>, targetFor: (String) -> DetailTarget) = withContext(Dispatchers.Main) {
+        val open = detail ?: return@withContext
+        if (!open.isDirty && names.any { targetFor(it) == open.target }) loadDetail(open.target)
+    }
+
+    private fun pasteToDisk(clip: Clipboard, dest: File, names: Set<String>) {
+        val toTrash = replacedGoToTrash(Location.Disk(dest.path))
+        val replace = FileOps.Replace(names) { old ->
+            if (toTrash) Trash.moveToTrash(listOf(old), ::volumeRootOf) else FileOps.delete(listOf(old), Progress.None)
+        }
+        val reopen = suspend { reopenReplaced(names) { DetailTarget.Disk(File(dest, it).path) } }
         when (clip) {
             is Clipboard.Files -> runTask(if (clip.cut) "Moving" else "Copying", clip = clip) { progress ->
-                val done = if (clip.cut) FileOps.move(clip.files, dest, progress) else FileOps.copy(clip.files, dest, progress)
+                val done = if (clip.cut) FileOps.move(clip.files, dest, progress, replace) else FileOps.copy(clip.files, dest, progress, replace)
+                reopen()
                 UiMessage("${if (clip.cut) "Moved" else "Copied"} ${plural(done.size, "item")} to ${dest.name}")
             }
             is Clipboard.Entries -> extract(clip.archive, clip.format, clip.password, dest, clip.entries, clip.baseDir, clip)
             is Clipboard.Remote -> runTask(if (clip.cut) "Moving" else "Downloading", clip = clip) { progress ->
                 val done = openForTransfer(clip.serverId, progress).use { fs ->
-                    val files = RemoteTransfers.download(fs, clip.entries, dest, progress)
+                    val files = RemoteTransfers.download(fs, clip.entries, dest, progress, replace)
                     if (clip.cut) RemoteTransfers.delete(fs, clip.entries, progress)
                     files
                 }
+                reopen()
                 UiMessage("${if (clip.cut) "Moved" else "Downloaded"} ${plural(done.size, "item")} to ${dest.name}")
             }
         }
     }
 
     /** Pastes into a folder on a network drive: uploads from the phone, or moves and copies on the drives. */
-    private fun pasteToDrive(clip: Clipboard, dest: Location.Remote) {
+    private fun pasteToDrive(clip: Clipboard, dest: Location.Remote, replace: Set<String>) {
+        val reopen = suspend { reopenReplaced(replace) { DetailTarget.Remote(dest.serverId, RemotePath.join(dest.path, it)) } }
         val where = tabLabel(dest)
         when (clip) {
             is Clipboard.Files -> runTask(if (clip.cut) "Moving" else "Uploading", clip = clip) { progress ->
-                val done = openForTransfer(dest.serverId, progress).use { fs -> RemoteTransfers.upload(fs, clip.files, dest.path, progress) }
+                val done = openForTransfer(dest.serverId, progress).use { fs -> RemoteTransfers.upload(fs, clip.files, dest.path, progress, replace) }
+                reopen()
                 if (clip.cut) FileOps.delete(clip.files, progress)
                 UiMessage("${if (clip.cut) "Moved" else "Uploaded"} ${plural(done.size, "item")} to $where")
             }
             // Extracted on the phone first, then uploaded.
-            is Clipboard.Entries -> runTask("Extracting", clip = clip) { progress ->
+            is Clipboard.Entries -> runTask(
+                "Extracting", clip = clip,
+                onFailure = askArchivePassword(clip.archive, clip.password, clip) { pasteToDrive(clip.copy(password = it), dest, replace) },
+            ) { progress ->
                 val staging = File(appCache, "$TRANSFER_PREFIX${System.nanoTime()}").apply { mkdirs() }
                 try {
                     Archives.extract(clip.archive, clip.format, staging, clip.password, clip.entries, clip.baseDir, progress)
@@ -1154,14 +1251,15 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
                 val done = openForTransfer(clip.serverId, progress).use { from ->
                     when {
                         // Within one drive a move is a rename, with nothing sent over the network.
-                        clip.serverId == dest.serverId && clip.cut -> RemoteTransfers.move(from, clip.entries, dest.path, progress)
+                        clip.serverId == dest.serverId && clip.cut -> RemoteTransfers.move(from, clip.entries, dest.path, progress, replace)
                         clip.serverId == dest.serverId ->
-                            RemoteTransfers.copyBetween(from, clip.entries, from, dest.path, File(appCache), progress)
+                            RemoteTransfers.copyBetween(from, clip.entries, from, dest.path, File(appCache), progress, replace)
                         else -> openForTransfer(dest.serverId, progress).use { to ->
-                            RemoteTransfers.copyBetween(from, clip.entries, to, dest.path, File(appCache), progress)
+                            RemoteTransfers.copyBetween(from, clip.entries, to, dest.path, File(appCache), progress, replace)
                         }.also { if (clip.cut) RemoteTransfers.delete(from, clip.entries, progress) }
                     }
                 }
+                reopen()
                 UiMessage("${if (clip.cut) "Moved" else "Copied"} ${plural(done.size, "item")} to $where")
             }
         }
@@ -1314,12 +1412,12 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun compress(files: List<File>, name: String, format: ArchiveFormat) {
+    fun compress(files: List<File>, name: String, format: ArchiveFormat, password: String? = null) {
         val dir = currentDir() ?: return
         clearSelection()
         runTask("Compressing") { progress ->
             val target = FileOps.uniqueTarget(dir, "$name.${format.extension}")
-            Archives.create(target, format, files, progress)
+            Archives.create(target, format, files, progress, password)
             UiMessage("Created ${target.name} (${Format.size(target.length())})")
         }
     }
@@ -1353,25 +1451,28 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         clip: Clipboard? = null,
     ) {
         clearSelection()
-        val askPassword = { e: Throwable ->
-            if (e is ArchivePasswordException) {
-                requestPassword(
-                    archiveFile.name,
-                    wrong = password != null || e.wrongPassword,
-                    onSubmit = { pw ->
-                        updatePassword(archiveFile.path, pw)
-                        extract(archiveFile, format, pw, dest, entries, baseDir, clip)
-                    },
-                    onCancel = { if (clipboard == null) clipboard = clip },
-                )
-                true
-            } else {
-                false
-            }
-        }
+        val askPassword = askArchivePassword(archiveFile, password, clip) { extract(archiveFile, format, it, dest, entries, baseDir, clip) }
         runTask("Extracting", clip = clip, onFailure = askPassword) { progress ->
             val count = Archives.extract(archiveFile, format, dest, password, entries, baseDir, progress)
             UiMessage("Extracted ${plural(count, "file")} to ${dest.name}", "Open") { navigate(Location.Disk(dest.path)) }
+        }
+    }
+
+    /** For [runTask]: when [archive] turned out to need a password, or another than [tried], asks for it and calls [retry]. */
+    private fun askArchivePassword(archive: File, tried: String?, clip: Clipboard?, retry: (String) -> Unit) = { e: Throwable ->
+        if (e is ArchivePasswordException) {
+            requestPassword(
+                archive.name,
+                wrong = tried != null || e.wrongPassword,
+                onSubmit = { pw ->
+                    updatePassword(archive.path, pw)
+                    retry(pw)
+                },
+                onCancel = { if (clipboard == null) clipboard = clip },
+            )
+            true
+        } else {
+            false
         }
     }
 
@@ -1579,14 +1680,31 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         .firstOrNull { list -> list.any { it.path == path } }
         .orEmpty()
 
-    suspend fun saveEditor(editor: EditorSession): Boolean = try {
-        editor.save()
-        message("Saved ${editor.file.name}")
-        loadAll()
-        true
-    } catch (e: IOException) {
-        message("Could not save: ${e.message}")
-        false
+    /**
+     * Saves the open file and says how it went. The work belongs to the ViewModel, so folding or
+     * turning the phone during a slow save to a drive does not break it off.
+     */
+    suspend fun saveEditor(editor: EditorSession, overwrite: Boolean = false): Boolean =
+        viewModelScope.async { saveNow(editor, overwrite) }.await()
+
+    private suspend fun saveNow(editor: EditorSession, overwrite: Boolean): Boolean {
+        if (editor.saving) return false
+        val name = editor.file.name
+        return try {
+            editor.save(overwrite)
+            message("Saved $name" + editor.driveTitle?.let { " to $it" }.orEmpty())
+            loadAll()
+            true
+        } catch (e: ChangedOnDriveException) {
+            dialog = BrowserDialog.ChangedOnDrive(name) {
+                dialog = null
+                viewModelScope.launch { saveEditor(editor, overwrite = true) }
+            }
+            false
+        } catch (e: IOException) {
+            message("Could not save: ${e.message}")
+            false
+        }
     }
 
     private fun loadDetail(target: DetailTarget, forceText: Boolean = false) {
@@ -1618,7 +1736,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private fun diskContent(file: File, forceText: Boolean, readOnly: Boolean = false, entryRows: List<InfoRow>? = null): DetailContent {
+    private fun diskContent(file: File, forceText: Boolean, entryRows: List<InfoRow>? = null, drive: EditorSession.Drive? = null): DetailContent {
         if (!file.exists()) throw IOException("\"${file.name}\" no longer exists")
         val kind = FileTypes.kindOf(file.name, file.isDirectory)
         val rows = entryRows ?: diskRows(file)
@@ -1653,8 +1771,9 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         if (!forceText && TextDocument.looksBinary(bytes)) {
             return info(note = "This does not look like a text file.", canOpenAsText = true)
         }
-        val writable = !readOnly && file.canWrite() && !Trash.isInTrash(file.path) && !file.path.startsWith(appCache)
-        return DetailContent.Text(EditorSession(file, readOnly = !writable, TextDocument.decode(bytes)))
+        // A copy in the cache can only be edited if there is somewhere to send it back to.
+        val writable = drive != null || file.canWrite() && !Trash.isInTrash(file.path) && !file.path.startsWith(appCache)
+        return DetailContent.Text(EditorSession(file, readOnly = !writable, TextDocument.decode(bytes), drive))
     }
 
     private fun diskRows(file: File): List<InfoRow> = buildList {
@@ -1707,11 +1826,11 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         val cached = File(previewCache, "${target.key.hashCode().toUInt()}/${item.name}")
         return withContext(Dispatchers.IO) {
             if (!cached.exists()) Archives.extractEntry(session.file, session.format, target.entryPath, cached, session.password)
-            diskContent(cached, forceText, readOnly = true, entryRows = rows)
+            diskContent(cached, forceText, entryRows = rows)
         }
     }
 
-    /** Downloads a file from a network drive into the cache so it can be previewed (read-only). */
+    /** Downloads a file from a network drive into the cache to be shown. Text can be edited, and is sent back when saved. */
     private suspend fun remoteContent(target: DetailTarget.Remote, forceText: Boolean): DetailContent {
         val server = serverFor(target.serverId)
         val entry = withRemote(target.serverId) { it.stat(target.path) } ?: throw IOException("\"${target.name}\" no longer exists")
@@ -1746,7 +1865,22 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
             if (!part.renameTo(cached)) throw IOException("Could not keep a copy of \"${entry.name}\" to show")
             if (entry.modified > 0) cached.setLastModified(entry.modified)
         }
-        return withContext(Dispatchers.IO) { diskContent(cached, forceText, readOnly = true, entryRows = rows) }
+        var opened: RemoteEntry? = entry
+        val drive = EditorSession.Drive(server.title) { overwrite ->
+            val expected = opened.takeUnless { overwrite }
+            var checked = false
+            val saved = withRemote(target.serverId) { fs ->
+                // Compared once only: if the connection drops half way and this is tried again, the
+                // difference on the drive is our own half-written file.
+                RemoteTransfers.saveBack(fs, cached, entry.path, expected.takeUnless { checked }) {
+                    checked = true
+                    opened = null
+                }
+            }
+            opened = saved
+            if (saved.modified > 0) cached.setLastModified(saved.modified)
+        }
+        return withContext(Dispatchers.IO) { diskContent(cached, forceText, entryRows = rows, drive = drive) }
     }
 
     // ------------------------------------------------------------ network drives
