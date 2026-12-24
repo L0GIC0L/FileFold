@@ -19,6 +19,8 @@ jsch = "2.28.9"
 commonsNet = "3.13.0"
 sshd = "2.21.0"
 ftpServer = "1.2.1"
+robolectric = "4.17"
+roborazzi = "1.76.0"
 
 [libraries]
 androidx-core-ktx = { module = "androidx.core:core-ktx", version.ref = "coreKtx" }
@@ -52,6 +54,12 @@ smbj = { module = "com.hierynomus:smbj", version.ref = "smbj" }
 jsch = { module = "com.github.mwiede:jsch", version.ref = "jsch" }
 commons-net = { module = "commons-net:commons-net", version.ref = "commonsNet" }
 
+compose-ui-test-junit4 = { module = "androidx.compose.ui:ui-test-junit4" }
+compose-ui-test-manifest = { module = "androidx.compose.ui:ui-test-manifest" }
+robolectric = { module = "org.robolectric:robolectric", version.ref = "robolectric" }
+roborazzi = { module = "io.github.takahirom.roborazzi:roborazzi", version.ref = "roborazzi" }
+roborazzi-compose = { module = "io.github.takahirom.roborazzi:roborazzi-compose", version.ref = "roborazzi" }
+
 junit = { module = "junit:junit", version.ref = "junit" }
 sshd-sftp = { module = "org.apache.sshd:sshd-sftp", version.ref = "sshd" }
 ftpserver-core = { module = "org.apache.ftpserver:ftpserver-core", version.ref = "ftpServer" }
@@ -59,3 +67,4 @@ ftpserver-core = { module = "org.apache.ftpserver:ftpserver-core", version.ref =
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }
 kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
+roborazzi = { id = "io.github.takahirom.roborazzi", version.ref = "roborazzi" }

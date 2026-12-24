@@ -1,6 +1,7 @@
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
+    alias(libs.plugins.roborazzi)
 }
 
 android {
@@ -54,6 +55,8 @@ android {
     }
 
     testOptions {
+        // For the screen tests.
+        unitTests.isIncludeAndroidResources = true
         unitTests.all {
             // Android always stores file names as UTF-8. Match that on build
             // machines whose default locale is plain ASCII.
@@ -72,6 +75,10 @@ android {
             excludes += "/org/bouncycastle/**/*.properties"
         }
     }
+}
+
+roborazzi {
+    outputDir.set(file("src/test/screenshots"))
 }
 
 dependencies {
@@ -111,6 +118,13 @@ dependencies {
     implementation(libs.commons.net)
 
     testImplementation(libs.junit)
+    // Screen tests, on Android's own classes without a phone.
+    testImplementation(platform(libs.compose.bom))
+    testImplementation(libs.compose.ui.test.junit4)
+    testImplementation(libs.robolectric)
+    testImplementation(libs.roborazzi)
+    testImplementation(libs.roborazzi.compose)
+    debugImplementation(libs.compose.ui.test.manifest)
     // Real SFTP and FTP servers run inside the tests, so the network code is tested end to end.
     testImplementation(libs.sshd.sftp)
     testImplementation(libs.ftpserver.core)

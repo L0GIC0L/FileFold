@@ -4,7 +4,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
 import androidx.compose.material.icons.automirrored.filled.MenuBook
@@ -51,6 +50,7 @@ import io.github.l0gic0l.filefold.core.FileItem
 import io.github.l0gic0l.filefold.core.FileKind
 import io.github.l0gic0l.filefold.core.FileTypes
 import io.github.l0gic0l.filefold.ui.theme.LocalFileColors
+import io.github.l0gic0l.filefold.ui.theme.corner
 import java.io.File
 
 fun iconFor(kind: FileKind): ImageVector = when (kind) {
@@ -90,7 +90,7 @@ fun iconFor(kind: FileKind): ImageVector = when (kind) {
 @Composable
 fun FileIcon(item: FileItem, size: Dp, modifier: Modifier = Modifier, showThumbnail: Boolean = true) {
     val (container, content) = LocalFileColors.current[item.kind]
-    val shape = RoundedCornerShape(size * 0.28f)
+    val shape = corner(size * 0.28f)
     Box(
         modifier = modifier.size(size).clip(shape).background(container),
         contentAlignment = Alignment.Center,
@@ -117,7 +117,7 @@ fun FileIcon(item: FileItem, size: Dp, modifier: Modifier = Modifier, showThumbn
 fun KindBadge(kind: FileKind, size: Dp = 72.dp, modifier: Modifier = Modifier) {
     val (container, content) = LocalFileColors.current[kind]
     Box(
-        modifier.size(size).clip(RoundedCornerShape(size * 0.28f)).background(container),
+        modifier.size(size).clip(corner(size * 0.28f)).background(container),
         contentAlignment = Alignment.Center,
     ) {
         Icon(iconFor(kind), contentDescription = null, tint = content, modifier = Modifier.size(size * 0.55f))

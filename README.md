@@ -120,12 +120,11 @@ Android 17 (API 37) and runs on Android 11 (API 30) and newer.
   torrents, and keys and certificates.
 
 **Settings**
-- Theme: light, dark or follow the system, with an optional pure black dark
-  theme for OLED screens.
-- Colours: from your wallpaper (Material You, Android 12+), or pick a colour and
-  a style (Tonal, Vibrant, Expressive, Faithful, Neutral, Monochrome). A picked
-  colour is turned into a full Material 3 scheme with Google's own colour
-  algorithm, so contrast stays right in light and dark.
+- A **search** through every setting, and live previews of the look and the motion.
+- **Look:** light, dark or pure black; colours from your wallpaper (Android 12+),
+  or eleven accents and any hue of your own; four palettes, three levels of
+  contrast and four corner sizes.
+- **Motion:** springs that bounce or glide, their speed, and **Reduce motion**.
 - File icon colours: change the colour of any file type, and choose whether
   they blend toward your theme colour (Material colour harmonisation).
 - Browsing, editor and auto-sort options.
@@ -266,7 +265,7 @@ The layout follows the size and shape of the window, not the device model.
 | Unfolded (600 dp wide and up) | The file list and the open file side by side, with a divider you can drag to resize them. |
 | Unfolded and wide (840 dp and up) | As above, with a navigation rail for storage locations. |
 | Book posture (half open, hinge vertical) | The two panes sit on either side of the hinge, never across it. |
-| Tabletop posture (half open, hinge horizontal) | The editor and image viewer put the content on the upright half and every control on the flat half, like a small laptop. |
+| Tabletop posture (half open, hinge horizontal) | The editor and image viewer put the content on the upright half and every control on the flat half, like a small laptop. A settings page splits at the hinge, with its preview on the upright half. |
 
 Folding or unfolding mid-task keeps everything: the current folder, scroll
 position, selection, clipboard, and any unsaved text in the editor. The
@@ -280,7 +279,7 @@ Android 11 and newer.
 
 ```sh
 ./gradlew assembleDebug          # app/build/outputs/apk/debug/app-debug.apk
-./gradlew testDebugUnitTest      # unit tests for the file, archive, sort, text and network drive code
+./gradlew testDebugUnitTest      # unit and screen tests; -Proborazzi.test.record=true saves pictures in app/src/test/screenshots
 ./gradlew installDebug           # build and install on a connected device
 ```
 
@@ -337,7 +336,12 @@ app/src/main/java/io/github/l0gic0l/filefold/
     │                    holding all browsing state.
     ├── detail/          Text editor, image, PDF, media and hex viewers, file details.
     ├── picker/          Choosing files for other apps.
-    └── components/      File icons and the tabletop posture layout.
+    ├── settings/        The settings, their search and previews.
+    ├── components/      File icons, the tabletop posture layout, search bar and page frames.
+    ├── adaptive/        The split of a settings page at a foldable's hinge.
+    ├── expressive/      Material 3 Expressive parts: shapes, connected buttons, stacks.
+    ├── motion/          Animation speed and Reduce motion.
+    └── theme/           Wallpaper or built-in colours, palettes, contrast, corners, file colours.
 ```
 
 Everything that touches the disk lives in `core/` and `archive/`, which have
