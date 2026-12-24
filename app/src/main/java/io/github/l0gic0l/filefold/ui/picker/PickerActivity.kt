@@ -9,7 +9,6 @@ import android.os.Environment
 import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -60,14 +59,13 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import io.github.l0gic0l.filefold.core.FileItem
 import io.github.l0gic0l.filefold.core.FileOps
 import io.github.l0gic0l.filefold.data.AppSettings
-import io.github.l0gic0l.filefold.data.rememberAppSettings
 import io.github.l0gic0l.filefold.ui.browser.Breadcrumbs
 import io.github.l0gic0l.filefold.ui.browser.Crumb
 import io.github.l0gic0l.filefold.ui.browser.DelayedSpinner
 import io.github.l0gic0l.filefold.ui.browser.EmptyState
 import io.github.l0gic0l.filefold.ui.browser.FileList
 import io.github.l0gic0l.filefold.ui.browser.Location
-import io.github.l0gic0l.filefold.ui.theme.FileFoldTheme
+import io.github.l0gic0l.filefold.ui.setAppContent
 import io.github.l0gic0l.filefold.util.IncomingFiles
 import io.github.l0gic0l.filefold.util.Launch
 import io.github.l0gic0l.filefold.util.Place
@@ -91,11 +89,8 @@ class PickerActivity : ComponentActivity() {
             ?: listOfNotNull(intent.type).filter { it != "*/*" }
         val multiple = intent.getBooleanExtra(Intent.EXTRA_ALLOW_MULTIPLE, false)
         setResult(Activity.RESULT_CANCELED)
-        setContent {
-            val settings = rememberAppSettings() ?: return@setContent
-            FileFoldTheme(settings.theme, settings.iconColors) {
-                PickerScreen(settings, types, multiple, onPick = ::finishWith, onCancel = ::finish, onGrant = ::requestAllFilesAccess)
-            }
+        setAppContent { settings ->
+            PickerScreen(settings, types, multiple, onPick = ::finishWith, onCancel = ::finish, onGrant = ::requestAllFilesAccess)
         }
     }
 

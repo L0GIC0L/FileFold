@@ -26,35 +26,6 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 
-enum class ThemeMode(val label: String) { SYSTEM("Follow system"), LIGHT("Light"), DARK("Dark") }
-
-/** Where the app's colours come from. */
-enum class ColorSource(val label: String) { WALLPAPER("Wallpaper"), CUSTOM("Custom colour") }
-
-/** How a custom colour is spread into a full Material scheme (the same styles Android offers for wallpapers). */
-enum class PaletteStyle(val label: String) {
-    TONAL_SPOT("Tonal"),
-    VIBRANT("Vibrant"),
-    EXPRESSIVE("Expressive"),
-    FIDELITY("Faithful"),
-    NEUTRAL("Neutral"),
-    MONOCHROME("Monochrome"),
-}
-
-data class ThemeSettings(
-    val mode: ThemeMode = ThemeMode.SYSTEM,
-    val source: ColorSource = ColorSource.WALLPAPER,
-    /** ARGB seed for [ColorSource.CUSTOM], and the fallback on devices without wallpaper colours. */
-    val seed: Int = DEFAULT_SEED,
-    val style: PaletteStyle = PaletteStyle.TONAL_SPOT,
-    /** True black backgrounds in the dark theme, kind to OLED screens. */
-    val pureBlack: Boolean = false,
-) {
-    companion object {
-        const val DEFAULT_SEED: Int = 0xFF3A5BA9.toInt()
-    }
-}
-
 data class IconColorSettings(
     /** Nudge every file colour toward the theme's, so they sit together (Material colour harmonisation). */
     val harmonize: Boolean = true,
@@ -69,7 +40,7 @@ data class AppSettings(
     val editorWordWrap: Boolean = true,
     val editorLineNumbers: Boolean = true,
     val editorFontSize: Float = 14f,
-    val theme: ThemeSettings = ThemeSettings(),
+    val look: UiPrefs = UiPrefs(),
     val iconColors: IconColorSettings = IconColorSettings(),
     val autoSort: AutoSortConfig = AutoSortConfig(),
     /** Deleting moves items to the trash, where they stay for 30 days. */
@@ -114,12 +85,6 @@ class SettingsRepository(private val context: Context) {
         val focusedPane = intPreferencesKey("focused_pane")
         val networkDrives = stringPreferencesKey("network_drives")
 
-        val themeMode = stringPreferencesKey("theme_mode")
-        val colorSource = stringPreferencesKey("color_source")
-        val seed = intPreferencesKey("seed_color")
-        val paletteStyle = stringPreferencesKey("palette_style")
-        val pureBlack = booleanPreferencesKey("pure_black")
-
         val iconHarmonize = booleanPreferencesKey("icon_harmonize")
         fun iconColor(kind: FileKind) = intPreferencesKey("icon_color_${kind.name.lowercase()}")
 
@@ -147,13 +112,7 @@ class SettingsRepository(private val context: Context) {
             editorWordWrap = prefs[Keys.wordWrap] ?: d.editorWordWrap,
             editorLineNumbers = prefs[Keys.lineNumbers] ?: d.editorLineNumbers,
             editorFontSize = prefs[Keys.fontSize] ?: d.editorFontSize,
-            theme = ThemeSettings(
-                mode = prefs.enum(Keys.themeMode, d.theme.mode),
-                source = prefs.enum(Keys.colorSource, d.theme.source),
-                seed = prefs[Keys.seed] ?: d.theme.seed,
-                style = prefs.enum(Keys.paletteStyle, d.theme.style),
-                pureBlack = prefs[Keys.pureBlack] ?: d.theme.pureBlack,
-            ),
+            look = prefs.look(),
             iconColors = IconColorSettings(
                 harmonize = prefs[Keys.iconHarmonize] ?: d.iconColors.harmonize,
                 custom = FileKind.entries.mapNotNull { kind -> prefs[Keys.iconColor(kind)]?.let { kind to it } }.toMap(),
@@ -235,12 +194,13 @@ class SettingsRepository(private val context: Context) {
     suspend fun setEditorLineNumbers(value: Boolean) = edit { it[Keys.lineNumbers] = value }
     suspend fun setEditorFontSize(value: Float) = edit { it[Keys.fontSize] = value.coerceIn(8f, 32f) }
 
-    suspend fun setTheme(theme: ThemeSettings) = edit {
-        it[Keys.themeMode] = theme.mode.name
-        it[Keys.colorSource] = theme.source.name
-        it[Keys.seed] = theme.seed
-        it[Keys.paletteStyle] = theme.style.name
-        it[Keys.pureBlack] = theme.pureBlack
+    suspend fun changeLook(change: UiPrefs.() -> UiPrefs) = edit { it.setLook(it.look().change()) }
+
+    /** Puts everything on the settings screen back to its default. What the user made (tabs, favourites, drives) and the sort order stay. */
+    suspend fun reset() = edit { prefs ->
+        val keep = setOf(Keys.sortBy, Keys.sortAscending, Keys.favorites, Keys.focusedPane, Keys.networkDrives) +
+            (0 until MAX_PANES).flatMap { listOf(Keys.tabs(it), Keys.activeTab(it)) }
+        prefs.asMap().keys.filter { it !in keep }.forEach { prefs.remove(it) }
     }
 
     suspend fun setIconHarmonize(value: Boolean) = edit { it[Keys.iconHarmonize] = value }

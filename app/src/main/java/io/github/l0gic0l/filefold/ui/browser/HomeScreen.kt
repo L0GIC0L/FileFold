@@ -3,6 +3,7 @@ package io.github.l0gic0l.filefold.ui.browser
 import android.os.Environment
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -21,7 +22,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.DataUsage
 import androidx.compose.material.icons.filled.Delete
@@ -29,25 +29,32 @@ import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.AssistChip
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.LoadingIndicator
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.WavyProgressIndicatorDefaults
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import io.github.l0gic0l.filefold.core.FileItem
 import io.github.l0gic0l.filefold.core.FileKind
 import io.github.l0gic0l.filefold.core.FileSearch
 import io.github.l0gic0l.filefold.core.SearchQuery
@@ -55,7 +62,11 @@ import io.github.l0gic0l.filefold.core.SortGroup
 import io.github.l0gic0l.filefold.remote.RemoteServer
 import io.github.l0gic0l.filefold.ui.components.FileIcon
 import io.github.l0gic0l.filefold.ui.components.iconFor
+import io.github.l0gic0l.filefold.ui.expressive.Stack
+import io.github.l0gic0l.filefold.ui.motion.decorativeMotion
+import io.github.l0gic0l.filefold.ui.motion.pressScale
 import io.github.l0gic0l.filefold.ui.theme.LocalFileColors
+import io.github.l0gic0l.filefold.ui.theme.corner
 import io.github.l0gic0l.filefold.util.Format
 import io.github.l0gic0l.filefold.util.Place
 import io.github.l0gic0l.filefold.util.Storage
@@ -154,24 +165,31 @@ fun HomeScreen(vm: BrowserViewModel, p: FolderPane, enabled: Boolean, bottomPadd
                     modifier = wide.padding(horizontal = 4.dp),
                 )
             }
-            else -> items(recent, key = { "recent:" + it.path }) { item ->
-                ListItem(
-                    headlineContent = { Text(item.name, maxLines = 1, overflow = TextOverflow.MiddleEllipsis) },
-                    supportingContent = {
-                        val folder = File(item.path).parentFile?.name.orEmpty()
-                        Text(
-                            listOf(Format.size(item.size), Format.shortDate(item.modified), "in $folder").joinToString(" · "),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    },
-                    leadingContent = { FileIcon(item, 40.dp, showThumbnail = vm.settings.showThumbnails) },
-                    colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-                    modifier = wide.clip(RoundedCornerShape(16.dp)).clickable { act { vm.open(item) } },
-                )
+            else -> item(key = "recent") {
+                Box(wide) {
+                    Stack(recent) { item, shape -> RecentFile(item, shape, vm.settings.showThumbnails) { act { vm.open(item) } } }
+                }
             }
         }
     }
+}
+
+@Composable
+private fun RecentFile(item: FileItem, shape: Shape, showThumbnail: Boolean, onOpen: () -> Unit) {
+    ListItem(
+        headlineContent = { Text(item.name, maxLines = 1, overflow = TextOverflow.MiddleEllipsis) },
+        supportingContent = {
+            val folder = File(item.path).parentFile?.name.orEmpty()
+            Text(
+                listOf(Format.size(item.size), Format.shortDate(item.modified), "in $folder").joinToString(" · "),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        },
+        leadingContent = { FileIcon(item, 40.dp, showThumbnail = showThumbnail) },
+        colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+        modifier = Modifier.clip(shape).clickable(onClick = onOpen),
+    )
 }
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
@@ -184,7 +202,7 @@ private fun StorageCard(volume: Place, modifier: Modifier, onOpen: () -> Unit, o
     val used = (volume.total - volume.free).coerceAtLeast(0)
     Surface(
         onClick = onOpen,
-        shape = RoundedCornerShape(28.dp),
+        shape = corner(28.dp),
         color = MaterialTheme.colorScheme.primaryContainer,
         contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
         modifier = modifier,
@@ -194,7 +212,8 @@ private fun StorageCard(volume: Place, modifier: Modifier, onOpen: () -> Unit, o
                 Icon(volume.icon, contentDescription = null)
                 Spacer(Modifier.width(12.dp))
                 Text(volume.label, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-                TextButton(onClick = onAnalyse) { Text("Storage usage") }
+                // The card's own text color: the theme's main color is too close to the card in some palettes.
+                TextButton(onClick = onAnalyse, colors = ButtonDefaults.textButtonColors(contentColor = LocalContentColor.current)) { Text("Storage usage") }
             }
             if (volume.total > 0) {
                 Spacer(Modifier.height(4.dp))
@@ -206,6 +225,8 @@ private fun StorageCard(volume: Place, modifier: Modifier, onOpen: () -> Unit, o
                 LinearWavyProgressIndicator(
                     progress = { used.toFloat() / volume.total },
                     modifier = Modifier.fillMaxWidth().padding(end = 8.dp),
+                    // With Reduce motion on, a straight bar in place of the wave.
+                    amplitude = if (decorativeMotion()) WavyProgressIndicatorDefaults.indicatorAmplitude else { _ -> 0f },
                 )
                 Spacer(Modifier.height(8.dp))
                 Text("${Format.size(volume.free)} free", style = MaterialTheme.typography.bodyMedium)
@@ -238,16 +259,18 @@ private fun CategoryGrid(onClick: (Category) -> Unit) {
                 Row(Modifier.fillMaxWidth()) {
                     row.forEach { category ->
                         val (container, content) = colors[category.kind]
+                        val interaction = remember { MutableInteractionSource() }
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             modifier = Modifier
                                 .weight(1f)
-                                .clip(RoundedCornerShape(20.dp))
-                                .clickable { onClick(category) }
+                                .pressScale(interaction)
+                                .clip(corner(20.dp))
+                                .clickable(interaction, ripple()) { onClick(category) }
                                 .padding(vertical = 8.dp),
                         ) {
                             Box(
-                                Modifier.size(56.dp).clip(RoundedCornerShape(18.dp)).background(container),
+                                Modifier.size(56.dp).clip(corner(18.dp)).background(container),
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Icon(category.icon, contentDescription = null, tint = content, modifier = Modifier.size(28.dp))

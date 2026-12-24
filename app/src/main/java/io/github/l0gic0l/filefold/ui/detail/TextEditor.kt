@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -80,6 +79,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import io.github.l0gic0l.filefold.R
 import io.github.l0gic0l.filefold.ui.browser.BrowserViewModel
 import io.github.l0gic0l.filefold.ui.components.TabletopLayout
+import io.github.l0gic0l.filefold.ui.theme.corner
 import io.github.l0gic0l.filefold.util.Launch
 import kotlinx.coroutines.launch
 
@@ -337,7 +337,7 @@ private fun CompactField(
         decorationBox = { inner ->
             Box(
                 Modifier
-                    .background(colors.surfaceContainerHighest, RoundedCornerShape(12.dp))
+                    .background(colors.surfaceContainerHighest, corner(12.dp))
                     .padding(horizontal = 12.dp, vertical = 10.dp),
             ) {
                 if (value.isEmpty()) Text(placeholder, style = MaterialTheme.typography.bodyLarge, color = colors.onSurfaceVariant)

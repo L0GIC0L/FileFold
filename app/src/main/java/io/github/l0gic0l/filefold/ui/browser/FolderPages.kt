@@ -6,7 +6,7 @@ import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.SizeTransform
-import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.SeekableTransitionState
 import androidx.compose.animation.core.animateDp
 import androidx.compose.animation.core.rememberTransition
@@ -66,7 +66,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import io.github.l0gic0l.filefold.ui.theme.LocalCorners
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
@@ -79,9 +81,8 @@ import kotlinx.coroutines.launch
  */
 val LocalBackTakenOver = compositionLocalOf { false }
 
-/** Material's emphasised easing: a quick start that settles gently. */
-private val Emphasized = CubicBezierEasing(0.2f, 0f, 0f, 1f)
-private const val SLIDE_MS = 400
+/** How long a folder that is left takes to fade. */
+private const val FADE_MS = 400
 
 /**
  * The folder area. Moving between folders animates: deeper slides in from the
@@ -120,24 +121,26 @@ fun FolderPages(vm: BrowserViewModel, p: FolderPane, focused: Boolean, bottomPad
         val to = transitionState.targetState
         from.tabId == to.tabId && from.location.isInside(to.location)
     }
+    // Bouncy or smooth, as set in Settings.
+    val slide = MaterialTheme.motionScheme.defaultSpatialSpec<IntOffset>()
+    val shrink = MaterialTheme.motionScheme.defaultSpatialSpec<Float>()
     rememberTransition(transitionState, label = "folders").AnimatedContent(
-        transitionSpec = { folderTransform() },
+        transitionSpec = { folderTransform(slide, shrink) },
         contentKey = { it.scrollKey },
         modifier = Modifier.fillMaxSize(),
     ) { shown ->
         // The departing folder gets rounded corners as it shrinks away, like a card being put down.
         val corner by transition.animateDp(label = "corner") { state ->
-            if (state == EnterExitState.PostExit && goingBack) 28.dp else 0.dp
+            if (state == EnterExitState.PostExit && goingBack) 28.dp * LocalCorners.current else 0.dp
         }
         FolderPage(vm, p, shown, isCurrent = shown == p.page, bottomPadding, Modifier.clip(RoundedCornerShape(corner)))
     }
 }
 
-private fun AnimatedContentTransitionScope<Page>.folderTransform(): ContentTransform {
+private fun AnimatedContentTransitionScope<Page>.folderTransform(slide: FiniteAnimationSpec<IntOffset>, shrink: FiniteAnimationSpec<Float>): ContentTransform {
     val from = initialState
     val to = targetState
     val sameTab = from.tabId == to.tabId
-    val slide = tween<androidx.compose.ui.unit.IntOffset>(SLIDE_MS, easing = Emphasized)
     return when {
         // Into a sub-folder: the new one slides in over the old.
         sameTab && to.location.isInside(from.location) ->
@@ -147,8 +150,8 @@ private fun AnimatedContentTransitionScope<Page>.folderTransform(): ContentTrans
         // Up a level: the current folder shrinks and slides off, revealing its parent underneath.
         sameTab && from.location.isInside(to.location) ->
             ((slideInHorizontally(slide) { -it / 12 } + fadeIn(tween(250))) togetherWith
-                (slideOutHorizontally(slide) { it / 5 } + scaleOut(tween(SLIDE_MS, easing = Emphasized), targetScale = 0.9f) +
-                    fadeOut(tween(SLIDE_MS)))).apply { targetContentZIndex = -1f }
+                (slideOutHorizontally(slide) { it / 5 } + scaleOut(shrink, targetScale = 0.9f) +
+                    fadeOut(tween(FADE_MS)))).apply { targetContentZIndex = -1f }
 
         // Another tab, or a jump elsewhere: a quick fade-through.
         else -> fadeIn(tween(220, delayMillis = 60)) togetherWith fadeOut(tween(90))

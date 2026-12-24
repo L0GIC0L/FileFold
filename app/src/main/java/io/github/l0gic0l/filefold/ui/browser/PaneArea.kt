@@ -30,7 +30,6 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
@@ -82,6 +81,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import io.github.l0gic0l.filefold.ui.theme.corner
 import kotlin.math.roundToInt
 
 /** A tab being dragged: which one, where the finger is, and where it would land. */
@@ -216,7 +216,7 @@ private fun PaneColumn(
             drag.stripBounds.remove(p)
         }
     }
-    val shape = RoundedCornerShape(SplitCorner)
+    val shape = corner(SplitCorner)
     val frame = if (split) {
         Modifier
             .clip(shape)
@@ -333,7 +333,7 @@ private fun TabStrip(vm: BrowserViewModel, p: FolderPane, split: Boolean, sideBy
                 val lifted = drag.dragged?.tab?.id == tab.id
                 Surface(
                     onClick = { vm.switchTab(tab.id, p) },
-                    shape = RoundedCornerShape(14.dp),
+                    shape = corner(14.dp),
                     color = if (active) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
                     contentColor = if (active) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier
@@ -441,7 +441,7 @@ private fun TabDragOverlay(vm: BrowserViewModel, drag: TabDragState, origin: Off
             }
         }
         Surface(
-            shape = RoundedCornerShape(14.dp),
+            shape = corner(14.dp),
             color = MaterialTheme.colorScheme.primaryContainer,
             contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
             shadowElevation = 8.dp,
@@ -464,7 +464,7 @@ private fun TabDragOverlay(vm: BrowserViewModel, drag: TabDragState, origin: Off
 private fun DropZone(bounds: Rect, label: String, icon: ImageVector, active: Boolean, iconRotation: Float = 0f) {
     if (bounds.isEmpty) return
     val density = LocalDensity.current
-    val shape = RoundedCornerShape(24.dp)
+    val shape = corner(24.dp)
     val scheme = MaterialTheme.colorScheme
     val fill = if (active) scheme.primaryContainer else scheme.surfaceContainerHigh.copy(alpha = 0.92f)
     val ink = if (active) scheme.onPrimaryContainer else scheme.primary

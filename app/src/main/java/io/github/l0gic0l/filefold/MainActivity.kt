@@ -10,7 +10,6 @@ import android.provider.Settings
 import android.view.KeyEvent
 import android.widget.Toast
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.foundation.layout.Arrangement
@@ -45,13 +44,12 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import coil3.ImageLoader
 import coil3.SingletonImageLoader
 import coil3.video.VideoFrameDecoder
-import io.github.l0gic0l.filefold.data.rememberAppSettings
 import io.github.l0gic0l.filefold.tasks.FileTasks
 import io.github.l0gic0l.filefold.ui.FileFoldApp
 import io.github.l0gic0l.filefold.ui.browser.BrowserDialog
 import io.github.l0gic0l.filefold.ui.browser.BrowserViewModel
 import io.github.l0gic0l.filefold.ui.browser.Location
-import io.github.l0gic0l.filefold.ui.theme.FileFoldTheme
+import io.github.l0gic0l.filefold.ui.setAppContent
 import io.github.l0gic0l.filefold.util.Storage
 import java.io.File
 
@@ -69,19 +67,15 @@ class MainActivity : ComponentActivity() {
         }
         // Not when the activity is only being recreated: that link was already opened.
         if (savedInstanceState == null) handleIntent(intent)
-        setContent {
-            // Nothing is drawn for the instant before settings are read, so the theme never flashes.
-            val settings = rememberAppSettings() ?: return@setContent
-            FileFoldTheme(settings.theme, settings.iconColors) {
-                var granted by remember { mutableStateOf(Storage.hasAllFilesAccess()) }
-                // Re-check every time we come back, e.g. from the system settings page.
-                LifecycleResumeEffect(Unit) {
-                    granted = Storage.hasAllFilesAccess()
-                    onPauseOrDispose { }
-                }
-                Surface(color = MaterialTheme.colorScheme.background) {
-                    if (granted) FileFoldApp() else PermissionScreen(onGrant = ::requestAllFilesAccess)
-                }
+        setAppContent {
+            var granted by remember { mutableStateOf(Storage.hasAllFilesAccess()) }
+            // Re-check every time we come back, e.g. from the system settings page.
+            LifecycleResumeEffect(Unit) {
+                granted = Storage.hasAllFilesAccess()
+                onPauseOrDispose { }
+            }
+            Surface(color = MaterialTheme.colorScheme.background) {
+                if (granted) FileFoldApp() else PermissionScreen(onGrant = ::requestAllFilesAccess)
             }
         }
     }

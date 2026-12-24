@@ -1,15 +1,19 @@
 package io.github.l0gic0l.filefold.ui.theme
 
-import android.app.Activity
+import android.content.Context
 import android.os.Build
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
+import androidx.activity.compose.LocalActivity
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ColorScheme
-import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
-import androidx.compose.material3.MaterialExpressiveTheme
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MotionScheme
+import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
@@ -17,60 +21,89 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
-import com.materialkolor.dynamiccolor.DynamicColor
-import com.materialkolor.dynamiccolor.MaterialDynamicColors
-import com.materialkolor.hct.Hct
-import com.materialkolor.scheme.DynamicScheme
-import com.materialkolor.scheme.SchemeExpressive
-import com.materialkolor.scheme.SchemeFidelity
-import com.materialkolor.scheme.SchemeMonochrome
-import com.materialkolor.scheme.SchemeNeutral
-import com.materialkolor.scheme.SchemeTonalSpot
-import com.materialkolor.scheme.SchemeVibrant
-import io.github.l0gic0l.filefold.data.ColorSource
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import io.github.l0gic0l.filefold.data.IconColorSettings
-import io.github.l0gic0l.filefold.data.PaletteStyle
+import io.github.l0gic0l.filefold.data.MotionStyle
 import io.github.l0gic0l.filefold.data.ThemeMode
-import io.github.l0gic0l.filefold.data.ThemeSettings
+import io.github.l0gic0l.filefold.data.UiPrefs
+import io.github.l0gic0l.filefold.ui.motion.AnimationSpeed
 
-/** Whether the theme settings call for the dark scheme right now. */
-@Composable
-fun ThemeSettings.isDark(): Boolean = when (mode) {
-    ThemeMode.SYSTEM -> isSystemInDarkTheme()
-    ThemeMode.LIGHT -> false
-    ThemeMode.DARK -> true
-}
+private val LightColors = lightColorScheme(
+    primary = Color(0xFF3A5BA9),
+    onPrimary = Color(0xFFFFFFFF),
+    primaryContainer = Color(0xFFDAE2FF),
+    onPrimaryContainer = Color(0xFF001946),
+    secondary = Color(0xFF575E71),
+    onSecondary = Color(0xFFFFFFFF),
+    secondaryContainer = Color(0xFFDBE2F9),
+    onSecondaryContainer = Color(0xFF141B2C),
+    tertiary = Color(0xFF8B5000),
+    onTertiary = Color(0xFFFFFFFF),
+    tertiaryContainer = Color(0xFFFFDCBE),
+    onTertiaryContainer = Color(0xFF2C1600),
+    background = Color(0xFFFAF8FF),
+    surface = Color(0xFFFAF8FF),
+)
+
+private val DarkColors = darkColorScheme(
+    primary = Color(0xFFB1C5FF),
+    onPrimary = Color(0xFF002C70),
+    primaryContainer = Color(0xFF1D438F),
+    onPrimaryContainer = Color(0xFFDAE2FF),
+    secondary = Color(0xFFBFC6DC),
+    onSecondary = Color(0xFF293041),
+    secondaryContainer = Color(0xFF3F4759),
+    onSecondaryContainer = Color(0xFFDBE2F9),
+    tertiary = Color(0xFFFFB870),
+    onTertiary = Color(0xFF4A2800),
+    tertiaryContainer = Color(0xFF6A3B00),
+    onTertiaryContainer = Color(0xFFFFDCBE),
+    background = Color(0xFF121318),
+    surface = Color(0xFF121318),
+)
 
 /**
- * Material You: colours come from the wallpaper (Android 12+), or from a colour
- * the user picks, spread into a full scheme with Google's Material colour
- * algorithm in the chosen style. File-type colours ride along in [LocalFileColors].
+ * The app's theme as set in Settings, for a whole window. The colors of the kinds of files come along in [LocalFileColors],
+ * and the speed of every animation is set here too.
  */
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-fun FileFoldTheme(
-    theme: ThemeSettings = ThemeSettings(),
-    iconColors: IconColorSettings = IconColorSettings(),
-    content: @Composable () -> Unit,
-) {
-    val dark = theme.isDark()
-    val context = LocalContext.current
-    val colors = remember(theme, dark) {
-        val base = if (theme.source == ColorSource.WALLPAPER && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-        } else {
-            schemeFromSeed(theme.seed, dark, theme.style)
-        }
-        if (dark && theme.pureBlack) base.toPureBlack() else base
+fun FileFoldTheme(prefs: UiPrefs = UiPrefs(), iconColors: IconColorSettings = IconColorSettings(), content: @Composable () -> Unit) {
+    SideEffect { AnimationSpeed.user = prefs.motionSpeed.factor }
+    val dark = when (prefs.theme) {
+        ThemeMode.SYSTEM -> isSystemInDarkTheme()
+        ThemeMode.LIGHT -> false
+        ThemeMode.DARK -> true
     }
-    val fileColors = remember(colors, iconColors, dark) { FileColors.build(colors, iconColors, dark) }
+    val context = LocalContext.current
+    val wallpaper = remember(dark, prefs.dynamicColor, context, LocalConfiguration.current) { if (prefs.dynamicColor) wallpaperScheme(context, dark) else null }
+    val scheme = remember(wallpaper, dark, prefs.pureBlack, prefs.accentHue, prefs.palette, prefs.contrast) {
+        (wallpaper ?: builtInScheme(dark, prefs.accentHue)).styled(prefs.palette, dark).let { if (dark && prefs.pureBlack) it.blackened() else it }.contrasted(prefs.contrast, dark)
+    }
+    val fileColors = remember(scheme, iconColors, dark) { FileColors.build(scheme, iconColors, dark) }
+    val corners = prefs.corners.factor
+    SystemBarIcons(dark)
+    CompositionLocalProvider(LocalPrefs provides prefs, LocalCorners provides corners, LocalFileColors provides fileColors) {
+        MaterialTheme(
+            colorScheme = animateColorScheme(scheme),
+            motionScheme = if (prefs.motion == MotionStyle.BOUNCY) MotionScheme.expressive() else MotionScheme.standard(),
+            shapes = remember(corners) { scaledShapes(corners) },
+            content = content,
+        )
+    }
+}
 
-    // Status and navigation bar icons follow the app's theme, not only the system's.
-    val activity = context as? Activity
+/** Status and navigation bar icons follow the app's theme, not only the system's. */
+@Composable
+private fun SystemBarIcons(dark: Boolean) {
+    val activity = LocalActivity.current
     DisposableEffect(dark, activity) {
         (activity as? ComponentActivity)?.enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.auto(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT) { dark },
@@ -78,83 +111,76 @@ fun FileFoldTheme(
         )
         onDispose { }
     }
-
-    // Material 3 Expressive, the style of Android 16 and 17: springier motion and the expressive
-    // components (floating toolbars, shape-morphing loading indicator) styled to match.
-    MaterialExpressiveTheme(colorScheme = colors, motionScheme = MotionScheme.expressive()) {
-        CompositionLocalProvider(LocalFileColors provides fileColors, content = content)
-    }
 }
 
 // The default translucent scrims Android uses behind three-button navigation (ARGB).
 private const val LIGHT_SCRIM = 0xE6FFFFFF.toInt()
 private const val DARK_SCRIM = 0x801B1B1B.toInt()
 
-/** A complete Material 3 colour scheme generated from one colour. */
-fun schemeFromSeed(seed: Int, dark: Boolean, style: PaletteStyle): ColorScheme {
-    val source = Hct.fromInt(seed)
-    val scheme: DynamicScheme = when (style) {
-        PaletteStyle.TONAL_SPOT -> SchemeTonalSpot(source, dark, 0.0)
-        PaletteStyle.VIBRANT -> SchemeVibrant(source, dark, 0.0)
-        PaletteStyle.EXPRESSIVE -> SchemeExpressive(source, dark, 0.0)
-        PaletteStyle.FIDELITY -> SchemeFidelity(source, dark, 0.0)
-        PaletteStyle.NEUTRAL -> SchemeNeutral(source, dark, 0.0)
-        PaletteStyle.MONOCHROME -> SchemeMonochrome(source, dark, 0.0)
-    }
-    val roles = MaterialDynamicColors()
-    fun DynamicColor.color() = Color(getArgb(scheme))
-    val base = if (dark) darkColorScheme() else lightColorScheme()
-    return base.copy(
-        primary = roles.primary().color(),
-        onPrimary = roles.onPrimary().color(),
-        primaryContainer = roles.primaryContainer().color(),
-        onPrimaryContainer = roles.onPrimaryContainer().color(),
-        inversePrimary = roles.inversePrimary().color(),
-        secondary = roles.secondary().color(),
-        onSecondary = roles.onSecondary().color(),
-        secondaryContainer = roles.secondaryContainer().color(),
-        onSecondaryContainer = roles.onSecondaryContainer().color(),
-        tertiary = roles.tertiary().color(),
-        onTertiary = roles.onTertiary().color(),
-        tertiaryContainer = roles.tertiaryContainer().color(),
-        onTertiaryContainer = roles.onTertiaryContainer().color(),
-        background = roles.background().color(),
-        onBackground = roles.onBackground().color(),
-        surface = roles.surface().color(),
-        onSurface = roles.onSurface().color(),
-        surfaceVariant = roles.surfaceVariant().color(),
-        onSurfaceVariant = roles.onSurfaceVariant().color(),
-        surfaceTint = roles.surfaceTint().color(),
-        inverseSurface = roles.inverseSurface().color(),
-        inverseOnSurface = roles.inverseOnSurface().color(),
-        error = roles.error().color(),
-        onError = roles.onError().color(),
-        errorContainer = roles.errorContainer().color(),
-        onErrorContainer = roles.onErrorContainer().color(),
-        outline = roles.outline().color(),
-        outlineVariant = roles.outlineVariant().color(),
-        scrim = roles.scrim().color(),
-        surfaceBright = roles.surfaceBright().color(),
-        surfaceDim = roles.surfaceDim().color(),
-        surfaceContainer = roles.surfaceContainer().color(),
-        surfaceContainerHigh = roles.surfaceContainerHigh().color(),
-        surfaceContainerHighest = roles.surfaceContainerHighest().color(),
-        surfaceContainerLow = roles.surfaceContainerLow().color(),
-        surfaceContainerLowest = roles.surfaceContainerLowest().color(),
+/** Null where the phone has no colours to give. */
+private fun wallpaperScheme(context: Context, dark: Boolean): ColorScheme? =
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) null else if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+
+/** The app's own colours, turned to an accent, for phones without wallpaper colours or with them switched off. */
+fun builtInScheme(dark: Boolean, accentHue: Float): ColorScheme = (if (dark) DarkColors else LightColors).rotateHue(accentHue)
+
+/** Rounding set in Settings, as a factor on every corner; see [corner]. */
+val LocalCorners = staticCompositionLocalOf { 1f }
+
+/** The preferences, for parts far below the view model. */
+val LocalPrefs = staticCompositionLocalOf { UiPrefs() }
+
+/** A rounded corner of [size], scaled by the Corners setting. */
+@Composable
+@ReadOnlyComposable
+fun corner(size: Dp): RoundedCornerShape = RoundedCornerShape(size * LocalCorners.current)
+
+/** Material's corner sizes, scaled. */
+private fun scaledShapes(factor: Float): Shapes {
+    fun r(size: Int) = RoundedCornerShape((size * factor).dp)
+    return Shapes(
+        extraSmall = r(4), small = r(8), medium = r(12), large = r(16), extraLarge = r(28),
+        largeIncreased = r(20), extraLargeIncreased = r(32), extraExtraLarge = r(48),
     )
 }
 
-/** True black backgrounds, with containers darkened but still tinted so bars and cards stay distinct. */
-private fun ColorScheme.toPureBlack(): ColorScheme {
-    fun Color.darker() = lerp(this, Color.Black, 0.55f)
-    return copy(
-        background = Color.Black,
-        surface = Color.Black,
-        surfaceDim = Color.Black,
-        surfaceContainerLowest = Color.Black,
-        surfaceContainerLow = surfaceContainerLow.darker(),
-        surfaceContainer = surfaceContainer.darker(),
-        surfaceContainerHigh = surfaceContainerHigh.darker(),
-        surfaceContainerHighest = surfaceContainerHighest.darker(),
+/** The primary colour of the built-in palette turned by [hueShift], for colour swatches. */
+fun accentSwatch(hueShift: Float): Color = LightColors.primary.tuned(hueShift, 1.7f)
+
+/** Theme changes fade between colours instead of snapping. */
+@Composable
+private fun animateColorScheme(target: ColorScheme): ColorScheme {
+    val spec = tween<Color>(400)
+    @Composable
+    fun a(c: Color) = animateColorAsState(c, spec, label = "scheme").value
+    return target.copy(
+        primary = a(target.primary),
+        onPrimary = a(target.onPrimary),
+        primaryContainer = a(target.primaryContainer),
+        onPrimaryContainer = a(target.onPrimaryContainer),
+        secondary = a(target.secondary),
+        onSecondary = a(target.onSecondary),
+        secondaryContainer = a(target.secondaryContainer),
+        onSecondaryContainer = a(target.onSecondaryContainer),
+        tertiary = a(target.tertiary),
+        onTertiary = a(target.onTertiary),
+        tertiaryContainer = a(target.tertiaryContainer),
+        onTertiaryContainer = a(target.onTertiaryContainer),
+        background = a(target.background),
+        onBackground = a(target.onBackground),
+        surface = a(target.surface),
+        onSurface = a(target.onSurface),
+        surfaceVariant = a(target.surfaceVariant),
+        onSurfaceVariant = a(target.onSurfaceVariant),
+        outline = a(target.outline),
+        outlineVariant = a(target.outlineVariant),
+        surfaceContainerLowest = a(target.surfaceContainerLowest),
+        surfaceContainerLow = a(target.surfaceContainerLow),
+        surfaceContainer = a(target.surfaceContainer),
+        surfaceContainerHigh = a(target.surfaceContainerHigh),
+        surfaceContainerHighest = a(target.surfaceContainerHighest),
+        error = a(target.error),
+        errorContainer = a(target.errorContainer),
+        onErrorContainer = a(target.onErrorContainer),
     )
 }

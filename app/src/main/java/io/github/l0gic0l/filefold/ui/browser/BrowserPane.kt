@@ -25,7 +25,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CornerSize
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -118,6 +118,7 @@ import io.github.l0gic0l.filefold.core.SortGroup
 import io.github.l0gic0l.filefold.util.Format
 import io.github.l0gic0l.filefold.ui.detail.DetailTarget
 import io.github.l0gic0l.filefold.ui.settings.SettingsActivity
+import io.github.l0gic0l.filefold.ui.theme.corner
 import java.io.File
 
 /** The file list: top bar, tabs, breadcrumbs, contents and the paste bar. */
@@ -523,7 +524,7 @@ private fun PasteBar(vm: BrowserViewModel, clip: Clipboard) {
     }
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+        shape = corner(24.dp).copy(bottomStart = CornerSize(0), bottomEnd = CornerSize(0)),
         tonalElevation = 3.dp,
     ) {
         Row(

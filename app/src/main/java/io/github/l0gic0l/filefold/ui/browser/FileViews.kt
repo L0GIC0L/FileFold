@@ -25,7 +25,6 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ChevronRight
@@ -56,6 +55,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.l0gic0l.filefold.core.FileItem
 import io.github.l0gic0l.filefold.ui.components.FileIcon
+import io.github.l0gic0l.filefold.ui.theme.corner
 import io.github.l0gic0l.filefold.util.Format
 
 /** "12 KB · 3 Nov 2026", or "5 items · 3 Nov 2026" for folders, then [hint] such as "in Work/2026". */
@@ -118,7 +118,7 @@ fun FileList(
                     .animateItem()
                     // A small gap between rows, so selected ones read as separate cards rather than one block.
                     .padding(horizontal = 12.dp, vertical = 2.dp)
-                    .clip(RoundedCornerShape(20.dp))
+                    .clip(corner(20.dp))
                     .combinedClickable(onClick = { onClick(item) }, onLongClick = { onLongClick(item) }),
             )
         }
@@ -152,7 +152,7 @@ fun FileGrid(
     ) {
         items(items, key = { it.path }, contentType = { it.kind }) { item ->
             val selected = item.path in selection
-            val shape = RoundedCornerShape(20.dp)
+            val shape = corner(20.dp)
             Surface(
                 shape = shape,
                 color = if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
@@ -236,7 +236,7 @@ fun ArchiveBanner(session: ArchiveSession, onExtractAll: () -> Unit) {
     val compressed = session.file.length()
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        shape = RoundedCornerShape(20.dp),
+        shape = corner(20.dp),
         modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
     ) {
         Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -273,7 +273,7 @@ fun StorageBanner(vm: BrowserViewModel, p: FolderPane) {
     val volume = vm.volumeOf(p)
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        shape = RoundedCornerShape(20.dp),
+        shape = corner(20.dp),
         modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
     ) {
         Row(Modifier.padding(start = 16.dp, top = 12.dp, bottom = 12.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {

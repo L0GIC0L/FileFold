@@ -1,14 +1,11 @@
 package io.github.l0gic0l.filefold.ui.theme
 
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import com.materialkolor.hct.Hct
 import io.github.l0gic0l.filefold.core.FileKind
 import io.github.l0gic0l.filefold.data.IconColorSettings
-import io.github.l0gic0l.filefold.data.PaletteStyle
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.math.abs
@@ -16,9 +13,8 @@ import kotlin.math.min
 
 class FileColorsTest {
 
-    private val seed = 0xFF3A5BA9.toInt()
-    private val light = schemeFromSeed(seed, dark = false, PaletteStyle.TONAL_SPOT)
-    private val dark = schemeFromSeed(seed, dark = true, PaletteStyle.TONAL_SPOT)
+    private val light = builtInScheme(dark = false, accentHue = 0f)
+    private val dark = builtInScheme(dark = true, accentHue = 0f)
 
     private fun hueDistance(a: Double, b: Double) = min(abs(a - b), 360 - abs(a - b))
 
@@ -60,17 +56,5 @@ class FileColorsTest {
         val before = hueDistance(Hct.fromInt(plain[kind].container.toArgb()).hue, primaryHue)
         val after = hueDistance(Hct.fromInt(blended[kind].container.toArgb()).hue, primaryHue)
         assertTrue("harmonised $after should be closer than $before", after < before)
-    }
-
-    @Test
-    fun `seed schemes differ by style and keep text readable`() {
-        val vibrant = schemeFromSeed(seed, dark = false, PaletteStyle.VIBRANT)
-        assertNotEquals(light.primary, vibrant.primary)
-        for (scheme in listOf(light, dark)) {
-            val contrast = (maxOf(scheme.onSurface.luminance(), scheme.surface.luminance()) + 0.05) /
-                (minOf(scheme.onSurface.luminance(), scheme.surface.luminance()) + 0.05)
-            assertTrue("text contrast $contrast", contrast > 7)
-        }
-        assertEquals(Color.Black.copy(alpha = 1f).alpha, light.primary.alpha)
     }
 }

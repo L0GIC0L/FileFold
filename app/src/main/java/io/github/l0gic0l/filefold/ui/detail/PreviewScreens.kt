@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Article
@@ -64,6 +63,7 @@ import io.github.l0gic0l.filefold.ui.browser.BrowserDialog
 import io.github.l0gic0l.filefold.ui.browser.BrowserViewModel
 import io.github.l0gic0l.filefold.ui.components.KindBadge
 import io.github.l0gic0l.filefold.ui.components.TabletopLayout
+import io.github.l0gic0l.filefold.ui.theme.corner
 import io.github.l0gic0l.filefold.util.Launch
 import java.io.File
 
@@ -204,7 +204,7 @@ private fun InfoHeader(info: FileInfo) {
     Text(info.typeLabel, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     if (info.note != null) {
         Spacer(Modifier.height(12.dp))
-        Surface(color = MaterialTheme.colorScheme.secondaryContainer, shape = RoundedCornerShape(16.dp)) {
+        Surface(color = MaterialTheme.colorScheme.secondaryContainer, shape = corner(16.dp)) {
             Text(info.note, Modifier.padding(12.dp), style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center)
         }
     }
