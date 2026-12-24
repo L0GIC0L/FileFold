@@ -16,8 +16,8 @@ android {
         applicationId = "io.github.l0gic0l.filefold"
         minSdk = 30
         targetSdk = 37
-        versionCode = 6
-        versionName = "1.5.0"
+        versionCode = 7
+        versionName = "1.6.0"
     }
 
     signingConfigs {
