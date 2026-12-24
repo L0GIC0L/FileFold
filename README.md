@@ -299,10 +299,17 @@ attached to the run as the **FileFold-apk** artifact, so you can install it
 without building anything. Install the release build rather than a debug one:
 debug builds of Compose apps are much slower, and scrolling stutters.
 
-All builds are signed with a development key kept in the repository
+These test builds are signed with a development key kept in the repository
 (`app/signing/dev.keystore`), so each new build installs over the last one and
-keeps your settings. The key is not a secret. Make a private key and use it
-before publishing to an app store.
+keeps your settings. That key is not a secret. The [latest release](../../releases/latest)
+is signed with a private one, so uninstall a test build before you install a release.
+
+### Releasing
+
+Raise `versionCode` and `versionName` in `app/build.gradle.kts` and write what is new to
+`fastlane/metadata/android/en-US/changelogs/(versionCode).txt`. Once that is merged into `main`, the workflow Release
+tests, builds, signs and publishes it. Changes that leave the version alone release nothing. The secret `RELEASE_KEY`
+holds the signing key in Base64. Without it, or with another key than the latest release has, nothing is published.
 
 On first launch FileFold asks for **All files access**. Android requires this
 permission for an app to manage files outside its own folder. Network drives
