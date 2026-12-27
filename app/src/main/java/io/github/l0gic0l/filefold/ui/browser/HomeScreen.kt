@@ -1,6 +1,9 @@
 package io.github.l0gic0l.filefold.ui.browser
 
 import android.os.Environment
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -21,7 +24,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.DataUsage
 import androidx.compose.material.icons.filled.Delete
@@ -44,7 +46,11 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.WavyProgressIndicatorDefaults
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -63,6 +69,7 @@ import io.github.l0gic0l.filefold.remote.RemoteServer
 import io.github.l0gic0l.filefold.ui.components.FileIcon
 import io.github.l0gic0l.filefold.ui.components.iconFor
 import io.github.l0gic0l.filefold.ui.expressive.Stack
+import io.github.l0gic0l.filefold.ui.expressive.arriving
 import io.github.l0gic0l.filefold.ui.motion.decorativeMotion
 import io.github.l0gic0l.filefold.ui.motion.pressScale
 import io.github.l0gic0l.filefold.ui.theme.LocalFileColors
@@ -98,77 +105,101 @@ fun HomeScreen(vm: BrowserViewModel, p: FolderPane, enabled: Boolean, bottomPadd
     val (volumes, shortcuts) = vm.places.partition { it.isVolume }
     val favorites = vm.settings.favorites
     val recent = vm.recentFiles
-    val wide = Modifier.widthIn(max = 720.dp).fillMaxWidth()
-    LazyColumn(
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = bottomPadding + 32.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = Modifier.fillMaxSize(),
-    ) {
-        items(volumes, key = { "volume:" + it.path }) { volume ->
-            StorageCard(volume, wide, onOpen = { act { vm.openPlace(volume.path) } }, onAnalyse = { act { vm.analyse(volume) } })
-        }
+    // The page is built anew each time a folder closes, but its cards only rise into place the first time.
+    val first = remember { !vm.homeShown }
+    LaunchedEffect(Unit) { vm.homeShown = true }
+    val rising: @Composable (Int) -> Modifier = { if (first) Modifier.arriving(it) else Modifier }
 
-        item(key = "categories") {
-            Column(wide) {
-                SectionTitle("Categories")
-                CategoryGrid { category ->
-                    act {
-                        val query = category.query
-                        if (query != null) {
-                            vm.openCategory(query)
-                        } else {
-                            vm.openPlace(File(Storage.primaryRoot, Environment.DIRECTORY_DOWNLOADS).absolutePath)
-                        }
+    val volumeCards: @Composable () -> Unit = {
+        volumes.forEach { volume ->
+            StorageCard(volume, Modifier.fillMaxWidth(), fill = first, onOpen = { act { vm.openPlace(volume.path) } }, onAnalyse = { act { vm.analyse(volume) } })
+        }
+    }
+    val categoryTiles: @Composable () -> Unit = {
+        Column {
+            SectionTitle("Categories")
+            CategoryGrid { category ->
+                act {
+                    val query = category.query
+                    if (query != null) {
+                        vm.openCategory(query)
+                    } else {
+                        vm.openPlace(File(Storage.primaryRoot, Environment.DIRECTORY_DOWNLOADS).absolutePath)
                     }
                 }
             }
         }
-
-        item(key = "places") {
-            Column(wide) {
-                SectionTitle("Folders")
-                PlaceChips(shortcuts, favorites, onPlace = { path -> act { vm.openPlace(path) } }, onTrash = { act { vm.openTrash() } })
-            }
+    }
+    val folders: @Composable () -> Unit = {
+        Column {
+            SectionTitle("Folders")
+            PlaceChips(shortcuts, favorites, onPlace = { path -> act { vm.openPlace(path) } }, onTrash = { act { vm.openTrash() } })
         }
-
-        item(key = "drives") {
-            Column(wide) {
-                SectionTitle("Network drives", action = "Add" to { act { vm.dialog = BrowserDialog.EditServer(null) } })
-                if (vm.servers.isEmpty()) {
-                    Text(
-                        "Open shared folders on a NAS, a PC or a server, over SMB, SFTP or FTP.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 4.dp),
-                    )
-                } else {
-                    DriveChips(vm.servers) { server -> act { vm.openServer(server) } }
-                }
-            }
-        }
-
-        item(key = "recent-title") {
-            Box(wide) {
-                SectionTitle("Recent files", action = if (recent.isNullOrEmpty()) null else ("See all" to { act { vm.openRecent() } }))
-            }
-        }
-        when {
-            recent == null -> item(key = "recent-loading") {
-                Box(wide.height(96.dp), contentAlignment = Alignment.Center) { HomeLoading() }
-            }
-            recent.isEmpty() -> item(key = "recent-none") {
+    }
+    val drives: @Composable () -> Unit = {
+        Column {
+            SectionTitle("Network drives", action = "Add" to { act { vm.dialog = BrowserDialog.EditServer(null) } })
+            if (vm.servers.isEmpty()) {
                 Text(
-                    "Nothing has changed in the last ${FileSearch.RECENT_DAYS} days.",
+                    "Open shared folders on a NAS, a PC or a server, over SMB, SFTP or FTP.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = wide.padding(horizontal = 4.dp),
+                    modifier = Modifier.padding(horizontal = 4.dp),
                 )
+            } else {
+                DriveChips(vm.servers) { server -> act { vm.openServer(server) } }
             }
-            else -> item(key = "recent") {
-                Box(wide) {
-                    Stack(recent) { item, shape -> RecentFile(item, shape, vm.settings.showThumbnails) { act { vm.open(item) } } }
+        }
+    }
+    val file: @Composable (FileItem, Shape) -> Unit = { item, shape -> RecentFile(item, shape, vm.settings.showThumbnails) { act { vm.open(item) } } }
+
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        // Across an unfolded screen: two columns, each about as wide as a phone.
+        val two = maxWidth >= 680.dp
+        val wide = Modifier.widthIn(max = if (two) 1040.dp else 720.dp).fillMaxWidth()
+        LazyColumn(
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = bottomPadding + 32.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            if (two) {
+                item(key = "top") {
+                    Row(wide.then(rising(0)), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) { volumeCards(); categoryTiles() }
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) { folders(); drives() }
+                    }
                 }
+            } else {
+                item(key = "volumes") { Column(wide.then(rising(0)), verticalArrangement = Arrangement.spacedBy(12.dp)) { volumeCards() } }
+                item(key = "categories") { Box(wide.then(rising(1))) { categoryTiles() } }
+                item(key = "places") { Box(wide.then(rising(2))) { folders() } }
+                item(key = "drives") { Box(wide.then(rising(3))) { drives() } }
+            }
+
+            item(key = "recent-title") {
+                Box(wide.then(rising(4))) {
+                    SectionTitle("Recent files", action = if (recent.isNullOrEmpty()) null else ("See all" to { act { vm.openRecent() } }))
+                }
+            }
+            when {
+                recent == null -> item(key = "recent-loading") {
+                    Box(wide.height(96.dp), contentAlignment = Alignment.Center) { HomeLoading() }
+                }
+                recent.isEmpty() -> item(key = "recent-none") {
+                    Text(
+                        "Nothing has changed in the last ${FileSearch.RECENT_DAYS} days.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = wide.padding(horizontal = 4.dp),
+                    )
+                }
+                two && recent.size > 1 -> item(key = "recent") {
+                    Row(wide.then(rising(5)), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+                        recent.chunked((recent.size + 1) / 2).forEach { half -> Box(Modifier.weight(1f)) { Stack(half, file) } }
+                    }
+                }
+                else -> item(key = "recent") { Box(wide.then(rising(5))) { Stack(recent, file) } }
             }
         }
     }
@@ -198,8 +229,13 @@ private fun HomeLoading() = LoadingIndicator()
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun StorageCard(volume: Place, modifier: Modifier, onOpen: () -> Unit, onAnalyse: () -> Unit) {
+private fun StorageCard(volume: Place, modifier: Modifier, fill: Boolean, onOpen: () -> Unit, onAnalyse: () -> Unit) {
     val used = (volume.total - volume.free).coerceAtLeast(0)
+    // The first time the bar fills up to where it belongs.
+    val rise = fill && decorativeMotion()
+    var filled by remember { mutableStateOf(!rise) }
+    LaunchedEffect(Unit) { filled = true }
+    val level by animateFloatAsState(if (filled && volume.total > 0) used.toFloat() / volume.total else 0f, tween(900, easing = FastOutSlowInEasing), label = "level")
     Surface(
         onClick = onOpen,
         shape = corner(28.dp),
@@ -223,7 +259,7 @@ private fun StorageCard(volume: Place, modifier: Modifier, onOpen: () -> Unit, o
                 )
                 Spacer(Modifier.height(12.dp))
                 LinearWavyProgressIndicator(
-                    progress = { used.toFloat() / volume.total },
+                    progress = { level },
                     modifier = Modifier.fillMaxWidth().padding(end = 8.dp),
                     // With Reduce motion on, a straight bar in place of the wave.
                     amplitude = if (decorativeMotion()) WavyProgressIndicatorDefaults.indicatorAmplitude else { _ -> 0f },

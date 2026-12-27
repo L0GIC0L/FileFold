@@ -163,6 +163,9 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
 
     var dialog by mutableStateOf<BrowserDialog?>(null)
 
+    /** The home page has been seen since the app opened, so its entrance is over. */
+    var homeShown = false
+
     var detail by mutableStateOf<DetailState?>(null)
         private set
 

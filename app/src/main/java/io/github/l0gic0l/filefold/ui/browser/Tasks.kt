@@ -20,7 +20,6 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -40,6 +39,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.l0gic0l.filefold.tasks.FileTask
 import io.github.l0gic0l.filefold.tasks.TaskState
+import io.github.l0gic0l.filefold.ui.components.WavyProgress
 import kotlinx.coroutines.delay
 
 /**
@@ -138,13 +138,7 @@ private fun TaskRow(task: FileTask, onOpen: () -> Unit) {
 }
 
 @Composable
-private fun TaskProgressBar(state: TaskState) {
-    if (state.fraction != null) {
-        LinearProgressIndicator(progress = { state.fraction ?: 0f }, modifier = Modifier.fillMaxWidth())
-    } else {
-        LinearProgressIndicator(Modifier.fillMaxWidth())
-    }
-}
+private fun TaskProgressBar(state: TaskState) = WavyProgress(state.fraction)
 
 /** Asks to show notifications, once each run of the app and only when it is not allowed yet. */
 @Composable

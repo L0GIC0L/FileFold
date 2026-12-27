@@ -77,7 +77,6 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FloatingToolbarDefaults
 import androidx.compose.material3.HorizontalFloatingToolbar
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -108,6 +107,7 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import io.github.l0gic0l.filefold.archive.ArchiveFormat
 import io.github.l0gic0l.filefold.core.FileItem
@@ -115,8 +115,10 @@ import io.github.l0gic0l.filefold.core.FileSearch
 import io.github.l0gic0l.filefold.core.SearchQuery
 import io.github.l0gic0l.filefold.core.SortBy
 import io.github.l0gic0l.filefold.core.SortGroup
+import io.github.l0gic0l.filefold.ui.components.WavyProgress
 import io.github.l0gic0l.filefold.util.Format
 import io.github.l0gic0l.filefold.ui.detail.DetailTarget
+import io.github.l0gic0l.filefold.ui.expressive.RollingText
 import io.github.l0gic0l.filefold.ui.settings.SettingsActivity
 import io.github.l0gic0l.filefold.ui.theme.corner
 import java.io.File
@@ -133,6 +135,7 @@ fun BrowserPane(vm: BrowserViewModel, showMenuButton: Boolean, onMenu: () -> Uni
     BackHandler(enabled = !LocalBackTakenOver.current && (vm.selectionMode || vm.search != null)) { vm.back() }
 
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
+    val slide = MaterialTheme.motionScheme.defaultSpatialSpec<IntOffset>()
     Scaffold(
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
         topBar = {
@@ -160,8 +163,8 @@ fun BrowserPane(vm: BrowserViewModel, showMenuButton: Boolean, onMenu: () -> Uni
         bottomBar = {
             AnimatedVisibility(
                 visible = vm.clipboard != null,
-                enter = slideInVertically { it },
-                exit = slideOutVertically { it },
+                enter = slideInVertically(slide) { it },
+                exit = slideOutVertically(slide) { it },
             ) { vm.clipboard?.let { PasteBar(vm, it) } }
         },
     ) { padding ->
@@ -170,8 +173,8 @@ fun BrowserPane(vm: BrowserViewModel, showMenuButton: Boolean, onMenu: () -> Uni
             // Actions for the selection sit at the bottom, in reach of the thumb.
             AnimatedVisibility(
                 visible = vm.selectionMode,
-                enter = slideInVertically { it } + fadeIn(),
-                exit = slideOutVertically { it } + fadeOut(),
+                enter = slideInVertically(slide) { it } + fadeIn(),
+                exit = slideOutVertically(slide) { it } + fadeOut(),
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .padding(bottom = padding.calculateBottomPadding() + if (vm.isSplit) 24.dp else 16.dp),
@@ -355,8 +358,8 @@ internal fun SearchFilters(vm: BrowserViewModel, query: SearchQuery) {
             }
         }
         // Kept in the layout while idle, so the list does not jump as searches start and stop.
-        Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp).height(4.dp)) {
-            if (vm.searching) LinearProgressIndicator(Modifier.fillMaxWidth())
+        Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp).height(10.dp)) {
+            if (vm.searching) WavyProgress(null)
         }
         if (vm.searchTruncated) {
             Text(
@@ -378,7 +381,7 @@ private fun SelectionBar(vm: BrowserViewModel) {
     TopAppBar(
         colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
         navigationIcon = { IconButton(onClick = vm::clearSelection) { Icon(Icons.Default.Close, "Clear selection") } },
-        title = { Text("${selected.size} selected") },
+        title = { RollingText("${selected.size} selected", style = MaterialTheme.typography.titleLarge) },
         actions = {
             IconButton(onClick = vm::selectAll) { Icon(Icons.Default.SelectAll, "Select all") }
             var open by remember { mutableStateOf(false) }

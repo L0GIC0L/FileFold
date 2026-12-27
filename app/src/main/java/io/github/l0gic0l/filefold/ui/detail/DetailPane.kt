@@ -31,6 +31,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.l0gic0l.filefold.ui.browser.BrowserViewModel
+import io.github.l0gic0l.filefold.ui.expressive.Badge
+import io.github.l0gic0l.filefold.ui.expressive.ShapeBadge
 
 /**
  * The right-hand pane on an unfolded device, or a full screen on a folded one.
@@ -112,9 +114,10 @@ private fun SimpleDetail(title: String, showBack: Boolean, onBack: () -> Unit, c
 private fun EmptyDetail() {
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(32.dp)) {
-            Icon(Icons.Default.Inventory2, null, Modifier.size(64.dp), tint = MaterialTheme.colorScheme.outlineVariant)
-            Spacer(Modifier.height(16.dp))
-            Text("Nothing open", style = MaterialTheme.typography.titleMedium)
+            val scheme = MaterialTheme.colorScheme
+            ShapeBadge(Icons.Default.Inventory2, Badge.PUFFY, scheme.secondaryContainer, scheme.onSecondaryContainer, size = 88.dp)
+            Spacer(Modifier.height(20.dp))
+            Text("Nothing open", style = MaterialTheme.typography.titleLarge)
             Spacer(Modifier.height(4.dp))
             Text(
                 "Tap a file to preview, edit or see its details here.",

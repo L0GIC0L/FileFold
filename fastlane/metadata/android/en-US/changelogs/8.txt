@@ -1,0 +1,1 @@
+More polish: files stand in a stack of cards that round off as you press or select them, the home page spreads over an unfolded screen, and progress, empty folders and selections move like the rest of the app. Reduce motion still turns it off.

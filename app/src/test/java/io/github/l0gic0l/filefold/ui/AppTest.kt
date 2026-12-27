@@ -38,6 +38,7 @@ import io.github.l0gic0l.filefold.data.UiPrefs
 import io.github.l0gic0l.filefold.ui.adaptive.Fold
 import io.github.l0gic0l.filefold.ui.adaptive.LocalFold
 import io.github.l0gic0l.filefold.ui.browser.BrowserViewModel
+import io.github.l0gic0l.filefold.ui.detail.DetailTarget
 import io.github.l0gic0l.filefold.ui.settings.FileFoldSettings
 import io.github.l0gic0l.filefold.ui.theme.FileFoldTheme
 import kotlinx.coroutines.flow.first
@@ -135,6 +136,36 @@ class AppTest {
 
     @Test fun darkSettings() = settingsTour("dark", DARK)
 
+    private fun openDocuments(model: BrowserViewModel) {
+        compose.runOnUiThread { model.openPlace(File(Environment.getExternalStorageDirectory(), "Documents").path) }
+        until { model.items.isNotEmpty() }
+    }
+
+    @Test
+    fun whatIsSelectedStandsOut() {
+        val model = openApp()
+        openDocuments(model)
+        compose.runOnUiThread { model.items.slice(1..2).forEach(model::toggleSelection) }
+        compose.waitForIdle()
+        compose.onNodeWithText("2 selected").assertIsDisplayed()
+        picture("light-selected")
+        compose.runOnUiThread { model.setGridView(true) }
+        until { model.settings.gridView }
+        picture("light-grid")
+        compose.runOnUiThread { model.setGridView(false) }
+        until { !model.settings.gridView }
+    }
+
+    @Test
+    fun anEmptyFolderSaysSo() {
+        val model = openApp()
+        val folder = File(Environment.getExternalStorageDirectory(), "Music/Empty").apply { mkdirs() }
+        compose.runOnUiThread { model.openPlace(folder.path) }
+        until { compose.onAllNodesWithText("This folder is empty").fetchSemanticsNodes().isNotEmpty() }
+        picture("light-empty")
+        folder.delete()
+    }
+
     @Test
     fun settingsChangeTheLookAndAreKept() {
         openSettings()
@@ -208,7 +239,25 @@ class AppTest {
 
     @Test
     @Config(qualifiers = "w841dp-h701dp-xhdpi")
-    fun unfoldedShowsTwoPanes() = tour("unfolded", LIGHT)
+    fun unfoldedHomeIsWideAndFoldersHaveAPaneBesideThem() {
+        val model = openApp()
+        compose.onNodeWithText("Nothing open").assertDoesNotExist()
+        val categories = compose.onNodeWithText("Categories").fetchSemanticsNode().boundsInWindow
+        val drives = compose.onNodeWithText("Network drives").fetchSemanticsNode().boundsInWindow
+        assertTrue("$categories $drives", drives.left > categories.right)
+        picture("unfolded-home")
+        openDocuments(model)
+        compose.onNodeWithText("Nothing open").assertIsDisplayed()
+        picture("unfolded-folder")
+        // A file opened from the home page stands beside it.
+        compose.runOnUiThread { model.openHome() }
+        until { compose.onAllNodesWithText("Nothing open").fetchSemanticsNodes().isEmpty() }
+        val file = File(Environment.getExternalStorageDirectory(), "Documents/Notes.md")
+        compose.runOnUiThread { model.showDetail(DetailTarget.Disk(file.path)) }
+        until { compose.onAllNodesWithText("Notes.md").fetchSemanticsNodes().any { it.boundsInWindow.left > 700 } }
+        compose.onNodeWithText("Categories").assertIsDisplayed()
+        picture("unfolded-file")
+    }
 
     @Test
     @Config(qualifiers = "w701dp-h841dp-xhdpi")
