@@ -125,8 +125,11 @@ private fun AdaptiveApp(vm: BrowserViewModel, adaptiveInfo: WindowAdaptiveInfo) 
     // Two panes from medium width up, which covers the inner screen of book-style foldables.
     // The default hinge policy keeps both panes clear of a separating hinge.
     // In split view the two folders take the whole width, and an opened file shows over them.
+    // So does the home page while no file is open, as there is nothing yet to show beside it.
+    // Half open, the hinge would run through it, so then it keeps to its side.
+    val homeAlone = vm.location is Location.Home && vm.detail == null && vm.detailRequest == null && adaptiveInfo.windowPosture.hingeList.none { it.isSeparating }
     val directive = calculatePaneScaffoldDirectiveWithTwoPanesOnMediumWidth(adaptiveInfo).let {
-        if (vm.isSplit) it.copy(maxHorizontalPartitions = 1) else it
+        if (vm.isSplit || homeAlone) it.copy(maxHorizontalPartitions = 1) else it
     }
     val navigator = rememberListDetailPaneScaffoldNavigator<String>(scaffoldDirective = directive)
     val scope = rememberCoroutineScope()
@@ -135,9 +138,14 @@ private fun AdaptiveApp(vm: BrowserViewModel, adaptiveInfo: WindowAdaptiveInfo) 
 
     // When the device folds or unfolds, the navigator works out the new pane layout but
     // only moves its displayed state on the next navigation. Move it straight away.
+    val shownIn = remember { arrayOf(adaptiveInfo) }
     LaunchedEffect(directive) {
         val state = navigator.scaffoldState as? MutableThreePaneScaffoldState ?: return@LaunchedEffect
-        if (state.targetState != navigator.scaffoldValue) state.snapTo(navigator.scaffoldValue)
+        val sameWindow = shownIn[0] == adaptiveInfo
+        shownIn[0] = adaptiveInfo
+        if (state.targetState == navigator.scaffoldValue) return@LaunchedEffect
+        // Leaving the home page brings the second pane in beside the folder; that may be seen happening.
+        if (sameWindow) state.animateTo(navigator.scaffoldValue) else state.snapTo(navigator.scaffoldValue)
     }
 
     LifecycleResumeEffect(Unit) {
