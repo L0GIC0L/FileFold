@@ -112,7 +112,10 @@ fun FileList(
                 headlineContent = { Text(item.name, maxLines = 1, overflow = TextOverflow.MiddleEllipsis) },
                 supportingContent = {
                     if (share == null) {
-                        Text(subtitle(item, inArchive, hint?.invoke(item)), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Column {
+                            Text(subtitle(item, inArchive, hint?.invoke(item)), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            item.excerpt?.let { Text(it, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                        }
                     } else {
                         val part = share(item).coerceIn(0f, 1f)
                         Column {

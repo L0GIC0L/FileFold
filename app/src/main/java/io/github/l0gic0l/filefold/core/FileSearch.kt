@@ -20,6 +20,8 @@ data class SearchQuery(
     val recent: Boolean = false,
     /** Only files of [FileSearch.LARGE_BYTES] or more. */
     val large: Boolean = false,
+    /** Also files with the words of [text] in their contents. */
+    val inside: Boolean = false,
 ) {
     /** False while there is nothing to look for, in which case the folder is shown as usual. */
     val isActive: Boolean get() = text.isNotBlank() || group != null || recent || large
@@ -35,14 +37,21 @@ data class SearchQuery(
         }
     }
 
+    /** The words that are not in [name], which must then be in the file. A pattern is only ever about the name. */
+    internal fun missingFrom(name: String): List<String> = if (pattern != null) emptyList() else name.lowercase().let { lower -> terms.filter { it !in lower } }
+
     /** Whether one file or folder matches. [now] is the current time in epoch milliseconds. */
     fun matches(name: String, isDirectory: Boolean, size: Long, modified: Long, now: Long): Boolean {
+        return matchesFilters(name, isDirectory, size, modified, now) && matchesName(name)
+    }
+
+    internal fun matchesFilters(name: String, isDirectory: Boolean, size: Long, modified: Long, now: Long): Boolean {
         // The filters describe files, so folders only ever match a plain search by name.
         if (isDirectory && (group != null || large || recent)) return false
         if (group != null && FileTypes.kindOf(name) !in group.kinds) return false
         if (large && size < FileSearch.LARGE_BYTES) return false
         if (recent && modified < now - FileSearch.RECENT_DAYS * 86_400_000L) return false
-        return matchesName(name)
+        return true
     }
 }
 
@@ -76,7 +85,8 @@ object FileSearch {
      * Walks everything below [root] and hands matches to [onFound] in small batches as they
      * turn up, so results can be shown while the search is still running. Folders that cannot
      * be read are skipped, links are not followed, and the trash is never searched. Stops
-     * after [MAX_RESULTS]. Returns true when it stopped early because of that limit.
+     * after [MAX_RESULTS]. When the query asks for contents, those come after all matches by
+     * name, because reading files takes longer. [read] gets the words of a file. Returns true when it stopped early because of that limit.
      */
     fun search(
         root: File,
@@ -84,6 +94,7 @@ object FileSearch {
         showHidden: Boolean,
         now: Long = System.currentTimeMillis(),
         progress: Progress = Progress.None,
+        read: (File) -> String = { Contents.of(it) },
         onFound: (List<FileItem>) -> Unit,
     ): Boolean {
         val batch = ArrayList<FileItem>()
@@ -97,15 +108,28 @@ object FileSearch {
             lastFlush = time
         }
 
+        var reading = false
+
+        /** Null when it does not match, and otherwise the words around the match, or "" when that is in the name. */
+        fun match(path: Path, name: String, attrs: BasicFileAttributes): String? {
+            val modified = attrs.lastModifiedTime().toMillis()
+            if (!reading) return "".takeIf { query.matches(name, attrs.isDirectory, attrs.size(), modified, now) }
+            if (!attrs.isRegularFile || !Contents.readable(name) || !query.matchesFilters(name, false, attrs.size(), modified, now)) return null
+            val missing = query.missingFrom(name)
+            return if (missing.isEmpty()) null else Contents.excerpt(read(path.toFile()), missing)
+        }
+
         fun consider(path: Path, attrs: BasicFileAttributes): Boolean {
             val name = path.fileName?.toString() ?: return true
-            if (query.matches(name, attrs.isDirectory, attrs.size(), attrs.lastModifiedTime().toMillis(), now)) {
+            val match = match(path, name, attrs)
+            if (match != null) {
                 batch += FileItem(
                     name = name,
                     path = path.toString(),
                     isDirectory = attrs.isDirectory,
                     size = if (attrs.isDirectory) 0 else attrs.size(),
                     modified = attrs.lastModifiedTime().toMillis(),
+                    excerpt = match.ifEmpty { null },
                 )
                 found++
                 flush(force = false)
@@ -114,7 +138,7 @@ object FileSearch {
         }
 
         val rootPath = root.toPath()
-        Files.walkFileTree(rootPath, object : SimpleFileVisitor<Path>() {
+        fun walk() = Files.walkFileTree(rootPath, object : SimpleFileVisitor<Path>() {
             override fun preVisitDirectory(dir: Path, attrs: BasicFileAttributes): FileVisitResult {
                 progress.ensureActive()
                 if (dir == rootPath) return FileVisitResult.CONTINUE
@@ -124,6 +148,7 @@ object FileSearch {
             }
 
             override fun visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult {
+                if (reading) progress.ensureActive()
                 if (!showHidden && file.fileName.toString().startsWith(".")) return FileVisitResult.CONTINUE
                 // Links are listed by the walk as "other" files; leave them out, like the copy code does.
                 if (attrs.isSymbolicLink) return FileVisitResult.CONTINUE
@@ -132,6 +157,12 @@ object FileSearch {
 
             override fun visitFileFailed(file: Path, exc: IOException): FileVisitResult = FileVisitResult.CONTINUE
         })
+        walk()
+        if (query.inside && query.text.isNotBlank() && found < MAX_RESULTS) {
+            flush(force = true)
+            reading = true
+            walk()
+        }
         flush(force = true)
         return found >= MAX_RESULTS
     }

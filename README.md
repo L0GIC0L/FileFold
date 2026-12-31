@@ -106,6 +106,9 @@ Android 17 (API 37) and runs on Android 11 (API 30) and newer.
   documents, code, archives, apps), to files changed in the last 7 days, or
   to files over 50 MB. A chip on its own works too: tap **Images** at the top
   of storage to see every picture. It also searches inside an open archive.
+  **Inside files** looks for the words in the files as well: text, code, Word,
+  Excel, PowerPoint, OpenDocument, EPUB and, on Android 15 and later, PDF. The
+  line with the match is shown under the name.
 - **Recent files** in the drawer lists what changed in the last week, newest
   first.
 - **Favourites** sit near the top of the side panel. Pin the folder you are in
@@ -383,6 +386,9 @@ archive work uses Apache Commons Compress, XZ for Java, junrar, and Zip4j for ZI
   WAV and similar). Other formats open in another app.
 - Password-protected PDFs open in another app.
 - A search stops at 2,000 matches and asks you to narrow it down.
+- A search inside files reads the first 5 MB of text and the first 300 pages of a
+  PDF. It does not read scans, the old .doc, .xls and .ppt formats, or numbers in
+  spreadsheet cells.
 - Only text files can be edited on a network drive. If the connection drops
   during a save, the file there may be incomplete until you save again; your
   edits stay in the editor.

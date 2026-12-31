@@ -203,6 +203,24 @@ class AppTest {
     }
 
     @Test
+    fun theSearchLooksInsideFiles() {
+        val model = openApp()
+        val storage = android.os.Environment.getExternalStorageDirectory()
+        // PDFs can only be opened on a real phone.
+        storage.walk().filter { it.extension == "pdf" }.toList().forEach { it.delete() }
+        val file = File(storage, "Documents/Letter.txt").apply { parentFile!!.mkdirs(); writeText("Dear landlord,\nthe boiler makes a whistling sound since Monday.") }
+        compose.runOnUiThread { model.openSearch(); model.updateSearch(model.search!!.copy(text = "whistling")) }
+        until { !model.searching }
+        assertEquals(emptyList<String>(), model.items.map { it.name })
+        tap("Inside files")
+        until { !model.searching }
+        assertEquals(listOf("Letter.txt"), model.items.map { it.name })
+        assertTrue(compose.onAllNodesWithText("makes a whistling sound", substring = true).fetchSemanticsNodes().isNotEmpty())
+        picture("light-search-inside")
+        file.delete()
+    }
+
+    @Test
     fun theSearchFindsASettingAndChangesIt() {
         openSettings()
         tap("Search settings")

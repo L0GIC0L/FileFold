@@ -1,0 +1,1 @@
+Search inside files. Turn on Inside files while searching, and FileFold also looks for your words in text files, Word, Excel, PowerPoint and OpenDocument files, e-books and, from Android 15 on, PDFs. The line with the match shows under the name. Everything is read on the phone.

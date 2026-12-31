@@ -988,7 +988,7 @@ class BrowserViewModel(app: Application, internal val writer: Writer) : AndroidV
                         val showHidden = settings.showHidden
                         val truncated = withContext(Dispatchers.IO) {
                             val job = coroutineContext.job
-                            FileSearch.search(File(target.path), query, showHidden, now, Progress(isActive = { job.isActive })) { batch ->
+                            FileSearch.search(File(target.path), query, showHidden, now, Progress(isActive = { job.isActive }), FileClues::words) { batch ->
                                 viewModelScope.launch { deliver(batch) }
                             }
                         }
