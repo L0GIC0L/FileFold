@@ -7,14 +7,13 @@ Work goes from the top down, in small releases. The order changes when using the
 
 ## Done
 
+- **1.10.0** Free up space: one page for the trash, duplicates, installers, large files and old downloads.
 - **1.9.0** Finds duplicate files and moves the copies to the trash.
 - **1.8.0** Organizes files with suggestions from the AI model in Tritomite.
 
 ## Next
 
 - **Search inside files.** Words in text files and documents, not only in names.
-- **Free up space.** One page for the trash, large files, duplicates, old downloads and installed APKs, with what each
-  would give back.
 - **Compare two folders.** In split view, mark what is only on one side or newer there, and copy what is missing.
 
 ## Later

@@ -93,6 +93,7 @@ import io.github.l0gic0l.filefold.ui.browser.LocalBackTakenOver
 import io.github.l0gic0l.filefold.ui.browser.Location
 import io.github.l0gic0l.filefold.ui.browser.TaskDialog
 import io.github.l0gic0l.filefold.ui.browser.openSettings
+import io.github.l0gic0l.filefold.ui.cleanup.CleanupScreen
 import io.github.l0gic0l.filefold.ui.detail.DetailPane
 import io.github.l0gic0l.filefold.ui.duplicates.DuplicatesScreen
 import io.github.l0gic0l.filefold.ui.organizer.OrganizerScreen
@@ -250,6 +251,12 @@ private fun AdaptiveApp(vm: BrowserViewModel, adaptiveInfo: WindowAdaptiveInfo) 
 
     BrowserDialogs(vm)
     vm.organizer?.let { OrganizerScreen(it, vm.writer, onApply = vm::applyOrganizer, onClose = vm::closeOrganizer) }
+    vm.cleanup?.let { session ->
+        CleanupScreen(
+            session, onTrash = { vm.closeCleanup(); vm.openTrash() }, onDuplicates = { vm.closeCleanup(); vm.findDuplicates(session.root) },
+            onDelete = vm::trashCleanup, onClose = vm::closeCleanup,
+        )
+    }
     vm.duplicates?.let { DuplicatesScreen(it, onDelete = vm::trashDuplicates, onClose = vm::closeDuplicates) }
     TaskDialog(vm)
 }

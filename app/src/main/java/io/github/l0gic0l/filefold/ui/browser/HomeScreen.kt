@@ -112,7 +112,7 @@ fun HomeScreen(vm: BrowserViewModel, p: FolderPane, enabled: Boolean, bottomPadd
 
     val volumeCards: @Composable () -> Unit = {
         volumes.forEach { volume ->
-            StorageCard(volume, Modifier.fillMaxWidth(), fill = first, onOpen = { act { vm.openPlace(volume.path) } }, onAnalyse = { act { vm.analyse(volume) } })
+            StorageCard(volume, Modifier.fillMaxWidth(), fill = first, onOpen = { act { vm.openPlace(volume.path) } }, onAnalyse = { act { vm.analyse(volume) } }, onFree = { act { vm.freeUpSpace(File(volume.path)) } })
         }
     }
     val categoryTiles: @Composable () -> Unit = {
@@ -229,7 +229,7 @@ private fun HomeLoading() = LoadingIndicator()
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun StorageCard(volume: Place, modifier: Modifier, fill: Boolean, onOpen: () -> Unit, onAnalyse: () -> Unit) {
+private fun StorageCard(volume: Place, modifier: Modifier, fill: Boolean, onOpen: () -> Unit, onAnalyse: () -> Unit, onFree: () -> Unit) {
     val used = (volume.total - volume.free).coerceAtLeast(0)
     // The first time the bar fills up to where it belongs.
     val rise = fill && decorativeMotion()
@@ -243,7 +243,7 @@ private fun StorageCard(volume: Place, modifier: Modifier, fill: Boolean, onOpen
         contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
         modifier = modifier,
     ) {
-        Column(Modifier.padding(start = 20.dp, end = 12.dp, top = 16.dp, bottom = 20.dp)) {
+        Column(Modifier.padding(start = 20.dp, end = 12.dp, top = 16.dp, bottom = 10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(volume.icon, contentDescription = null)
                 Spacer(Modifier.width(12.dp))
@@ -264,8 +264,10 @@ private fun StorageCard(volume: Place, modifier: Modifier, fill: Boolean, onOpen
                     // With Reduce motion on, a straight bar in place of the wave.
                     amplitude = if (decorativeMotion()) WavyProgressIndicatorDefaults.indicatorAmplitude else { _ -> 0f },
                 )
-                Spacer(Modifier.height(8.dp))
-                Text("${Format.size(volume.free)} free", style = MaterialTheme.typography.bodyMedium)
+                Row(Modifier.padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("${Format.size(volume.free)} free", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                    TextButton(onClick = onFree, colors = ButtonDefaults.textButtonColors(contentColor = LocalContentColor.current)) { Text("Free up space") }
+                }
             }
         }
     }

@@ -205,6 +205,11 @@ do it.
   trash folder (`.FileFoldTrash`, hidden, and ignored by gallery apps).
 - The delete dialog can skip the trash, and Settings can turn it off.
 
+**Free up space**
+- One page, from the storage card on the home page, for what could go: the trash, duplicates, app installers, files of
+  50 MB or more, and downloads that have not changed for three months.
+- Nothing is ticked for you. What you tick goes to the trash, with **Undo**. The private folders of apps are left out.
+
 **Duplicates**
 - **Find duplicates** in a folder's menu, or on the home page for all of internal storage, finds files with the same
   contents, whatever they are called.
