@@ -1,0 +1,1 @@
+Organize with AI: suggests clearer names and folders for the files in a folder. You see every old and new name first, nothing changes until you approve it, and one tap undoes it all. Files are never deleted or overwritten. It needs Tritomite, the app with the AI model, and runs on the phone.

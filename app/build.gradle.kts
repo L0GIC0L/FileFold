@@ -16,8 +16,9 @@ android {
         applicationId = "io.github.l0gic0l.filefold"
         minSdk = 30
         targetSdk = 37
-        versionCode = 8
-        versionName = "1.7.0"
+        versionCode = 9
+        versionName = "1.8.0"
+        manifestPlaceholders["label"] = "FileFold"
     }
 
     signingConfigs {
@@ -41,6 +42,10 @@ android {
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = signingConfigs.getByName("dev")
+            // "-PidSuffix=.test" makes a copy that installs beside the released one, with data of its own. Tritomite only
+            // answers apps signed like itself, so with "-PtestKey=<file>" the copy gets the key of Tritomite's test build.
+            providers.gradleProperty("idSuffix").orNull?.let { applicationIdSuffix = it; manifestPlaceholders["label"] = "FileFold test" }
+            providers.gradleProperty("testKey").orNull?.let { signingConfig = signingConfigs.getByName("debug") { storeFile = file(it) } }
         }
     }
 
@@ -82,6 +87,7 @@ roborazzi {
 }
 
 dependencies {
+    implementation(project(":tritomite"))
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.lifecycle.runtime.compose)

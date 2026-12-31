@@ -94,6 +94,7 @@ import io.github.l0gic0l.filefold.ui.browser.Location
 import io.github.l0gic0l.filefold.ui.browser.TaskDialog
 import io.github.l0gic0l.filefold.ui.browser.openSettings
 import io.github.l0gic0l.filefold.ui.detail.DetailPane
+import io.github.l0gic0l.filefold.ui.organizer.OrganizerScreen
 import io.github.l0gic0l.filefold.util.Format
 import io.github.l0gic0l.filefold.util.Place
 import java.io.File
@@ -247,6 +248,7 @@ private fun AdaptiveApp(vm: BrowserViewModel, adaptiveInfo: WindowAdaptiveInfo) 
     }
 
     BrowserDialogs(vm)
+    vm.organizer?.let { OrganizerScreen(it, vm.writer, onApply = vm::applyOrganizer, onClose = vm::closeOrganizer) }
     TaskDialog(vm)
 }
 
