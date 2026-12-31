@@ -44,6 +44,7 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ContentCut
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.CloseFullscreen
+import androidx.compose.material.icons.filled.Compare
 import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.Splitscreen
 import androidx.compose.material.icons.filled.DataUsage
@@ -246,6 +247,7 @@ private fun BrowserActions(vm: BrowserViewModel, inArchive: Boolean) {
                 }
             }
             item("New tab", Icons.Default.Tab) { vm.newTab() }
+            if (vm.canCompare) item("Select what the other side lacks", Icons.Default.Compare) { vm.compareSides() }
             if (vm.isSplit) {
                 item("Close split view", Icons.Default.CloseFullscreen) { vm.closeSide(vm.panes.first { it !== vm.pane }) }
             } else {

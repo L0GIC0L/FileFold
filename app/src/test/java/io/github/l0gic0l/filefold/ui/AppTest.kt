@@ -38,6 +38,7 @@ import io.github.l0gic0l.filefold.data.UiPrefs
 import io.github.l0gic0l.filefold.ui.adaptive.Fold
 import io.github.l0gic0l.filefold.ui.adaptive.LocalFold
 import io.github.l0gic0l.filefold.ui.browser.BrowserViewModel
+import io.github.l0gic0l.filefold.ui.browser.Location
 import io.github.l0gic0l.filefold.ui.detail.DetailTarget
 import io.github.l0gic0l.filefold.ui.settings.FileFoldSettings
 import io.github.l0gic0l.filefold.ui.theme.FileFoldTheme
@@ -200,6 +201,25 @@ class AppTest {
         until { FileKind.AUDIO in saved.iconColors.custom }
         compose.onNodeWithText("Reset all to defaults").performScrollTo().performClick()
         until { saved.iconColors.custom.isEmpty() }
+    }
+
+    @Test
+    fun splitViewFindsWhatTheOtherSideLacks() {
+        val model = openApp()
+        val storage = android.os.Environment.getExternalStorageDirectory()
+        val left = File(storage, "Left").apply { deleteRecursively(); mkdirs() }
+        val right = File(storage, "Right").apply { deleteRecursively(); mkdirs() }
+        File(left, "Plan.txt").writeText("new"); File(left, "Photo.jpg").writeText("x"); File(left, "Song.mp3").writeText("x")
+        File(right, "Plan.txt").writeText("old").also { File(right, "Plan.txt").setLastModified(1_000_000_000_000L) }
+        File(right, "Song.mp3").writeText("x").also { File(right, "Song.mp3").setLastModified(File(left, "Song.mp3").lastModified()) }
+        compose.runOnUiThread { model.navigate(Location.Disk(right.path)); model.openSplit(Location.Disk(left.path)) }
+        until { model.panes.size == 2 && model.panes.none { it.loading } && model.items.size == 3 }
+        compose.onNodeWithContentDescription("More options").performClick()
+        compose.waitForIdle()
+        tap("Select what the other side lacks")
+        assertEquals(setOf("Plan.txt", "Photo.jpg"), model.selectedItems.map { it.name }.toSet())
+        picture("light-compare")
+        left.deleteRecursively(); right.deleteRecursively()
     }
 
     @Test
