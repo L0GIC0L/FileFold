@@ -35,6 +35,8 @@ import androidx.compose.material.icons.automirrored.filled.ViewList
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
+import androidx.compose.material.icons.automirrored.filled.DriveFileMove
+import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Compress
@@ -205,7 +207,9 @@ private fun BrowserActions(vm: BrowserViewModel, inArchive: Boolean) {
                 is Location.Disk -> {
                     item("New folder", Icons.Default.CreateNewFolder) { vm.dialog = BrowserDialog.NewFolder }
                     item("New text file", Icons.AutoMirrored.Filled.NoteAdd) { vm.dialog = BrowserDialog.NewFile }
-                    item("Auto-sort into folders…", Icons.Default.AutoAwesome) { vm.dialog = BrowserDialog.AutoSort(File(location.path)) }
+                    item("Auto-sort into folders…", Icons.AutoMirrored.Filled.DriveFileMove) { vm.dialog = BrowserDialog.AutoSort(File(location.path)) }
+                    item("Organize with AI…", Icons.Default.AutoAwesome) { vm.organize(vm.items) }
+                    if (vm.canUndoOrganize) item("Undo organizing", Icons.AutoMirrored.Filled.Undo) { vm.undoOrganize() }
                     if (vm.sizeView) {
                         item("Hide storage usage", Icons.Default.DataUsage) { vm.showSizes(false) }
                     } else {
@@ -408,6 +412,9 @@ private fun SelectionBar(vm: BrowserViewModel) {
                         }
                         if (single != null && !single.isDirectory) {
                             action("Checksums…", Icons.Default.Fingerprint) { vm.clearSelection(); vm.dialog = BrowserDialog.Checksums(File(single.path)) }
+                        }
+                        if (selected.any { !it.isDirectory }) {
+                            action("Organize with AI…", Icons.Default.AutoAwesome) { vm.organize(selected) }
                         }
                         // Folders can be pinned to the side panel, one or several at a time.
                         if (selected.isNotEmpty() && selected.all { it.isDirectory }) {

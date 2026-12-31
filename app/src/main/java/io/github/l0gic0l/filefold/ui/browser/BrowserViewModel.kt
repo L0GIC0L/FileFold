@@ -57,7 +57,13 @@ import io.github.l0gic0l.filefold.util.Format
 import io.github.l0gic0l.filefold.util.IncomingFiles
 import io.github.l0gic0l.filefold.util.Launch
 import io.github.l0gic0l.filefold.util.MediaInfo
+import io.github.l0gic0l.filefold.util.FileClues
 import io.github.l0gic0l.filefold.util.Place
+import io.github.l0gic0l.filefold.ai.TritomiteWriter
+import io.github.l0gic0l.filefold.ai.Writer
+import io.github.l0gic0l.filefold.core.OrganizeJournal
+import io.github.l0gic0l.filefold.core.Organizer
+import io.github.l0gic0l.filefold.ui.organizer.OrganizerSession
 import io.github.l0gic0l.filefold.util.RecentFiles
 import io.github.l0gic0l.filefold.util.Storage
 import kotlinx.coroutines.CancellationException
@@ -86,7 +92,11 @@ import java.util.concurrent.ConcurrentHashMap
  * close or rotate without losing anything. The folder area holds one [FolderPane], or two in
  * split view; the top bar, menus and keyboard act on the focused one.
  */
-class BrowserViewModel(app: Application) : AndroidViewModel(app) {
+class BrowserViewModel(app: Application, internal val writer: Writer) : AndroidViewModel(app) {
+
+    /** The one Android makes. */
+    constructor(app: Application) : this(app, TritomiteWriter(app))
+
 
     private val settingsRepo = SettingsRepository(app)
     private val previewCache = File(app.cacheDir, "preview")
@@ -163,6 +173,18 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
 
     var dialog by mutableStateOf<BrowserDialog?>(null)
 
+    /** Suggestions for files, over everything else while there are any. */
+    var organizer by mutableStateOf<OrganizerSession?>(null)
+        private set
+
+    private val organizeJournal = OrganizeJournal(File(app.noBackupFilesDir, "organized"))
+
+    /** The folders whose files were organized last, for as long as that can be undone. */
+    private var organizedIn by mutableStateOf<Set<String>>(emptySet())
+
+    /** Whether "Undo organizing" has something to do in the open folder. */
+    val canUndoOrganize: Boolean get() = (location as? Location.Disk)?.path in organizedIn
+
     /** The home page has been seen since the app opened, so its entrance is over. */
     var homeShown = false
 
@@ -223,6 +245,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
             it == previewCache || it.name == OPENED_DIR || it.name.startsWith(TRANSFER_PREFIX) || it.name.startsWith(INCOMING_PREFIX)
         }
         viewModelScope.launch { for (outcome in FileTasks.outcomes) onTaskEnded(outcome) }
+        viewModelScope.launch { noteOrganized() }
         viewModelScope.launch(Dispatchers.IO) {
             leftOver.forEach { it.deleteRecursively() }
             // Items that have sat in the trash for a month are removed for good.
@@ -1515,6 +1538,66 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Has the AI suggest names and folders for [items]. Nothing changes before [applyOrganizer]. */
+    fun organize(items: List<FileItem>) {
+        val dir = currentDir() ?: return
+        clearSelection()
+        viewModelScope.launch {
+            val files = withContext(Dispatchers.IO) { Organizer.candidates(items.map { File(it.path) }) }
+            if (files.isEmpty()) {
+                message("There are no files here to organize")
+                return@launch
+            }
+            val app = getApplication<Application>()
+            organizer = OrganizerSession(files, dir, { FileClues.of(app, it) }, viewModelScope, write = writer::write)
+        }
+    }
+
+    fun closeOrganizer() {
+        organizer?.stop()
+        organizer = null
+    }
+
+    /** Carries out the suggestions the user left ticked. */
+    fun applyOrganizer() {
+        // Saving a file that is open with changes would bring it back under its old name.
+        val editing = (detail?.takeIf { it.isDirty }?.target as? DetailTarget.Disk)?.path
+        val moves = organizer?.chosenMoves.orEmpty().filter { it.source.path != editing }
+        closeOrganizer()
+        if (moves.isEmpty()) return
+        viewModelScope.launch {
+            try {
+                // Not cut short when the app is closed; it is over in a moment.
+                val result = withContext(NonCancellable + Dispatchers.IO) { Organizer.execute(moves, organizeJournal) }
+                val stayed = if (result.failed > 0) " ${plural(result.failed, "file")} could not be changed." else ""
+                if (result.moved > 0) message("Organized ${plural(result.moved, "file")}.$stayed", "Undo", ::undoOrganize) else message("Nothing was changed.$stayed")
+            } catch (e: IOException) {
+                message(e.message ?: "Could not organize")
+            }
+            noteOrganized()
+            filesMoved()
+        }
+    }
+
+    /** Puts back everything the last [applyOrganizer] changed, also after FileFold was closed. */
+    fun undoOrganize() {
+        viewModelScope.launch {
+            try {
+                val undone = withContext(NonCancellable + Dispatchers.IO) { Organizer.undo(organizeJournal) }
+                val left = if (undone.left > 0) " ${plural(undone.left, "file")} could not go back, because the old name is taken." else ""
+                message("Restored ${plural(undone.restored, "file")}.$left")
+            } catch (e: IOException) {
+                message(e.message ?: "Could not undo")
+            }
+            noteOrganized()
+            filesMoved()
+        }
+    }
+
+    private suspend fun noteOrganized() {
+        organizedIn = withContext(Dispatchers.IO) { organizeJournal.read()?.moves.orEmpty().mapNotNullTo(HashSet()) { it.source.parent } }
+    }
+
     fun share(items: List<FileItem>) {
         Launch.share(getApplication(), items.map { File(it.path) })
         clearSelection()
@@ -1575,8 +1658,12 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
             val mine = outcome.task.owner === this
             message(outcome.text, outcome.message?.actionLabel.takeIf { mine }, outcome.message?.action.takeIf { mine })
         }
+        filesMoved()
+    }
+
+    /** After files were deleted, moved or trashed: the open one may be among them. */
+    private fun filesMoved() {
         panes.forEach { it.folderSizes = emptyMap() }
-        // The open file may just have been deleted, moved or trashed.
         val open = detail?.takeIf { !it.isDirty }?.target as? DetailTarget.Disk
         if (open != null && !File(open.path).exists()) closeDetail()
         loadAll()

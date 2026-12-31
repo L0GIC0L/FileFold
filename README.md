@@ -27,6 +27,18 @@ Android 17 (API 37) and runs on Android 11 (API 30) and newer.
   it has a coloured outline. Back moves up a folder on that side.
 - Tabs and split view are restored when you open the app again.
 
+**Organize with AI**
+- **Organize with AI** in a folder's menu, or for the files you selected, suggests clearer names and folders.
+  Every old and new name is shown first. Untick or rewrite what you do not like; nothing changes until you
+  tap **Change**.
+- **Undo** puts everything back. It stays in the folder's menu, also after FileFold was closed.
+- Files are never deleted or overwritten, extensions stay, and files only move into folders inside the one
+  they are in. Source code, databases and other files that programs find by name keep theirs.
+- The AI is the model in [Tritomite](https://github.com/L0GIC0L/Tritomite), an app of its own, and runs on the
+  phone. It gets names, dates and the beginning of documents (PDFs from Android 15 on), and cannot see what is
+  in a picture. A name that says something not found in any of these is dropped. Everything else in FileFold
+  works without Tritomite.
+
 **Background tasks**
 - Copies, transfers, compressing, extracting and deleting go on when you leave
   FileFold or close it. A notification shows how far they are, how fast, and

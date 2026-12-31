@@ -22,3 +22,5 @@ dependencyResolutionManagement {
 
 rootProject.name = "FileFold"
 include(":app")
+// The way to the app that holds the AI models. A copy of the folder "client" of github.com/L0GIC0L/Tritomite; change it there.
+include(":tritomite")

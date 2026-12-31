@@ -31,14 +31,18 @@ object BatchRename {
 
     private val dateFormat = DateTimeFormatter.ofPattern("yyyy-MM-dd")
 
-    /** Splits "photo.tar.gz" into "photo" and ".tar.gz"; folders have no extension. */
-    private fun split(file: File): Pair<String, String> {
-        val name = file.name
-        if (file.isDirectory) return name to ""
+    /** ".tar.gz" for "photo.tar.gz", and "" without an extension. */
+    fun extension(name: String): String {
         val lower = name.lowercase()
         val compound = listOf(".tar.gz", ".tar.bz2", ".tar.xz").firstOrNull { lower.endsWith(it) && lower.length > it.length }
         val dot = if (compound != null) name.length - compound.length else name.lastIndexOf('.')
-        return if (dot > 0) name.substring(0, dot) to name.substring(dot) else name to ""
+        return if (dot > 0) name.substring(dot) else ""
+    }
+
+    /** Splits "photo.tar.gz" into "photo" and ".tar.gz"; folders have no extension. */
+    private fun split(file: File): Pair<String, String> {
+        val extension = if (file.isDirectory) "" else extension(file.name)
+        return file.name.removeSuffix(extension) to extension
     }
 
     /** Works out the new name of every file, in the order given. */

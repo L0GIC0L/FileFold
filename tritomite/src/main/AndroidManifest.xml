@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- From Android 11 on, an app only sees the others it names. -->
+    <queries>
+        <package android:name="io.github.l0gic0l.tritomite" />
+        <package android:name="io.github.l0gic0l.tritomite.test" />
+    </queries>
+
+</manifest>
