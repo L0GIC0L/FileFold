@@ -75,7 +75,7 @@ fun DuplicatesScreen(session: DuplicatesSession, onDelete: () -> Unit, onClose: 
             Box(Modifier.fillMaxSize().padding(top = padding.calculateTopPadding()), contentAlignment = Alignment.TopCenter) {
                 val groups = session.groups
                 when {
-                    groups == null -> Looking(session)
+                    groups == null -> Looking(Icons.Default.FileCopy, session.seen, session.compared)
                     groups.isEmpty() -> Note(Icons.Default.Verified, "No duplicates", "No two files here have the same contents.")
                     else -> Found(session, groups, onDelete)
                 }
@@ -84,15 +84,15 @@ fun DuplicatesScreen(session: DuplicatesSession, onDelete: () -> Unit, onClose: 
     }
 }
 
+/** While the files are gone through: how many there were, and how much of the comparing is done if there is any. */
 @Composable
-private fun Looking(session: DuplicatesSession) {
+internal fun Looking(icon: ImageVector, seen: Int, compared: Float?) {
     Column(Modifier.keepScreenOn().widthIn(max = 480.dp).fillMaxSize().padding(32.dp), Arrangement.Center, Alignment.CenterHorizontally) {
         val scheme = MaterialTheme.colorScheme
-        ShapeBadge(Icons.Default.FileCopy, Badge.PUFFY, scheme.primaryContainer, scheme.onPrimaryContainer, size = 88.dp, active = true)
+        ShapeBadge(icon, Badge.PUFFY, scheme.primaryContainer, scheme.onPrimaryContainer, size = 88.dp, active = true)
         Spacer(Modifier.height(20.dp))
-        val compared = session.compared
         Text(if (compared == null) "Looking through your files" else "Comparing what is in them", style = MaterialTheme.typography.titleLarge)
-        Text("${count(session.seen, "file")} so far".takeIf { compared == null } ?: count(session.seen, "file"), color = scheme.onSurfaceVariant)
+        Text("${count(seen, "file")} so far".takeIf { compared == null } ?: count(seen, "file"), color = scheme.onSurfaceVariant)
         Spacer(Modifier.height(20.dp))
         WavyProgress(compared)
     }
@@ -143,26 +143,32 @@ private fun Groups(session: DuplicatesSession, groups: List<Duplicates.Group>) {
 
 @Composable
 private fun CopyRow(session: DuplicatesSession, group: Duplicates.Group, file: File, index: Int) {
-    val scheme = MaterialTheme.colorScheme
     val going = file in session.chosen
-    val free = going || session.canChoose(group, file)
-    Surface(color = if (going) scheme.secondaryContainer else scheme.surfaceContainer, shape = pressedStackShape(index, group.copies.size, going)) {
+    ChoiceRow(file, session.folder, going, index, group.copies.size, free = going || session.canChoose(group, file), staying = true) { session.choose(group, file, it) }
+}
+
+/** A file that may go: ticked when it does. One of [count] in its stack, with where it is below [folder]. With [staying] it says so when it is not ticked. */
+@Composable
+internal fun ChoiceRow(file: File, folder: File, going: Boolean, index: Int, count: Int, free: Boolean = true, staying: Boolean = false, size: Long? = null, onChoose: (Boolean) -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    Surface(color = if (going) scheme.secondaryContainer else scheme.surfaceContainer, shape = pressedStackShape(index, count, going)) {
         Row(
-            Modifier.fillMaxWidth().toggleable(going, enabled = free, role = Role.Checkbox) { session.choose(group, file, it) }.padding(start = 16.dp, top = 10.dp, bottom = 10.dp, end = 4.dp),
+            Modifier.fillMaxWidth().toggleable(going, enabled = free, role = Role.Checkbox, onValueChange = onChoose).padding(start = 16.dp, top = 10.dp, bottom = 10.dp, end = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             FileIcon(remember(file) { FileOps.toItem(file) }, 40.dp)
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text(file.name, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.MiddleEllipsis)
-                val where = file.parentFile?.relativeToOrNull(session.folder)?.path.orEmpty()
+                val where = file.parentFile?.relativeToOrNull(folder)?.path.orEmpty()
+                val place = if (where.isNotEmpty()) "in $where" else if (folder.name == "0") "in internal storage" else "in ${folder.name}"
                 Text(
-                    listOf(if (where.isEmpty()) "in ${session.folder.name}" else "in $where", Format.shortDate(remember(file) { file.lastModified() })).joinToString(" · "),
+                    listOfNotNull(size?.let(Format::size), place, Format.shortDate(remember(file) { file.lastModified() })).joinToString(" · "),
                     style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.MiddleEllipsis,
                 )
             }
             Spacer(Modifier.width(8.dp))
-            if (!going) Text("Stays", style = MaterialTheme.typography.labelMedium, color = scheme.primary)
+            if (staying && !going) Text("Stays", style = MaterialTheme.typography.labelMedium, color = scheme.primary)
             Checkbox(going, onCheckedChange = null, enabled = free, modifier = Modifier.padding(12.dp))
         }
     }
@@ -187,4 +193,4 @@ private fun Controls(session: DuplicatesSession, groups: List<Duplicates.Group>,
     }
 }
 
-private fun count(n: Int, one: String, many: String = one + "s") = "$n ${if (n == 1) one else many}"
+internal fun count(n: Int, one: String, many: String = one + "s") = "$n ${if (n == 1) one else many}"

@@ -10,6 +10,7 @@ import android.app.Application
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.os.Environment
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
@@ -61,9 +62,11 @@ import io.github.l0gic0l.filefold.util.FileClues
 import io.github.l0gic0l.filefold.util.Place
 import io.github.l0gic0l.filefold.ai.TritomiteWriter
 import io.github.l0gic0l.filefold.ai.Writer
+import io.github.l0gic0l.filefold.core.Cleanup
 import io.github.l0gic0l.filefold.core.Duplicates
 import io.github.l0gic0l.filefold.core.OrganizeJournal
 import io.github.l0gic0l.filefold.core.Organizer
+import io.github.l0gic0l.filefold.ui.cleanup.CleanupSession
 import io.github.l0gic0l.filefold.ui.duplicates.DuplicatesSession
 import io.github.l0gic0l.filefold.ui.organizer.OrganizerSession
 import io.github.l0gic0l.filefold.util.RecentFiles
@@ -177,6 +180,10 @@ class BrowserViewModel(app: Application, internal val writer: Writer) : AndroidV
 
     /** Suggestions for files, over everything else while there are any. */
     var organizer by mutableStateOf<OrganizerSession?>(null)
+        private set
+
+    /** The look for space to free up that is on screen, if any. */
+    var cleanup by mutableStateOf<CleanupSession?>(null)
         private set
 
     /** The look for duplicates that is on screen, if any. */
@@ -1400,10 +1407,39 @@ class BrowserViewModel(app: Application, internal val writer: Writer) : AndroidV
         }
     }
 
-    /** Looks for files with the same contents in the open folder, or from the home page in all of internal storage. */
-    fun findDuplicates() {
+    /** Looks for files with the same contents in [folder]: the open one, or from the home page all of internal storage. */
+    fun findDuplicates(folder: File = currentDir() ?: Storage.primaryRoot) {
         clearSelection()
-        duplicates = DuplicatesSession(currentDir() ?: Storage.primaryRoot, settings.showHidden, viewModelScope)
+        duplicates = DuplicatesSession(folder, settings.showHidden, viewModelScope)
+    }
+
+    /** Looks for what could go from the volume at [root]. */
+    fun freeUpSpace(root: File = Storage.primaryRoot) {
+        clearSelection()
+        cleanup = CleanupSession(root, File(root, Environment.DIRECTORY_DOWNLOADS), settings.showHidden, viewModelScope)
+    }
+
+    fun closeCleanup() {
+        cleanup?.stop()
+        cleanup = null
+    }
+
+    /** Moves the files the user ticked to the trash, even if deleting usually goes around it. */
+    fun trashCleanup() {
+        val session = cleanup ?: return
+        val report = session.report ?: return
+        val chosen = session.chosen.withoutEdited()
+        closeCleanup()
+        runTask("Moving to trash") { progress ->
+            val files = Cleanup.stillSame(report, chosen)
+            if (files.isEmpty()) UiMessage("Nothing was deleted: the files have changed since") else trash(files, progress)
+        }
+    }
+
+    /** Without the file that is open with changes that are not saved. */
+    private fun Set<File>.withoutEdited(): Set<File> {
+        val editing = (detail?.takeIf { it.isDirty }?.target as? DetailTarget.Disk)?.path
+        return filterTo(HashSet()) { it.path != editing }
     }
 
     fun closeDuplicates() {
@@ -1416,8 +1452,7 @@ class BrowserViewModel(app: Application, internal val writer: Writer) : AndroidV
         val session = duplicates ?: return
         val groups = session.groups.orEmpty()
         // A copy that is open with changes is no longer one.
-        val editing = (detail?.takeIf { it.isDirty }?.target as? DetailTarget.Disk)?.path
-        val chosen = session.chosen.filterTo(HashSet()) { it.path != editing }
+        val chosen = session.chosen.withoutEdited()
         closeDuplicates()
         runTask("Moving to trash") { progress ->
             val files = Duplicates.stillSafe(groups, chosen)

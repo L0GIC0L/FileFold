@@ -1,0 +1,1 @@
+Free up space: a new page, on the storage card of the home page, shows what could go. It lists the trash, duplicates, app installers, large files and downloads you have not touched for three months, with what each would give back. Tick what you no longer need and it goes to the trash, with Undo.

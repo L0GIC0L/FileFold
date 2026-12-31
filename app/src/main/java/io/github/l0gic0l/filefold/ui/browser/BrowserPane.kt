@@ -49,6 +49,7 @@ import androidx.compose.material.icons.filled.Splitscreen
 import androidx.compose.material.icons.filled.DataUsage
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.CleaningServices
 import androidx.compose.material.icons.filled.FileCopy
 import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.Fingerprint
@@ -232,7 +233,10 @@ private fun BrowserActions(vm: BrowserViewModel, inArchive: Boolean) {
                         item("Edit drive…", Icons.Default.Edit) { vm.dialog = BrowserDialog.EditServer(server) }
                     }
                 }
-                Location.Home -> item("Find duplicates…", Icons.Default.FileCopy) { vm.findDuplicates() }
+                Location.Home -> {
+                    item("Free up space…", Icons.Default.CleaningServices) { vm.freeUpSpace() }
+                    item("Find duplicates…", Icons.Default.FileCopy) { vm.findDuplicates() }
+                }
             }
             if (listed) {
                 if (vm.settings.gridView) {
