@@ -49,6 +49,7 @@ import androidx.compose.material.icons.filled.Splitscreen
 import androidx.compose.material.icons.filled.DataUsage
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.FileCopy
 import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.FlipToBack
@@ -210,6 +211,7 @@ private fun BrowserActions(vm: BrowserViewModel, inArchive: Boolean) {
                     item("Auto-sort into folders…", Icons.AutoMirrored.Filled.DriveFileMove) { vm.dialog = BrowserDialog.AutoSort(File(location.path)) }
                     item("Organize with AI…", Icons.Default.AutoAwesome) { vm.organize(vm.items) }
                     if (vm.canUndoOrganize) item("Undo organizing", Icons.AutoMirrored.Filled.Undo) { vm.undoOrganize() }
+                    item("Find duplicates…", Icons.Default.FileCopy) { vm.findDuplicates() }
                     if (vm.sizeView) {
                         item("Hide storage usage", Icons.Default.DataUsage) { vm.showSizes(false) }
                     } else {
@@ -230,7 +232,7 @@ private fun BrowserActions(vm: BrowserViewModel, inArchive: Boolean) {
                         item("Edit drive…", Icons.Default.Edit) { vm.dialog = BrowserDialog.EditServer(server) }
                     }
                 }
-                Location.Home -> Unit
+                Location.Home -> item("Find duplicates…", Icons.Default.FileCopy) { vm.findDuplicates() }
             }
             if (listed) {
                 if (vm.settings.gridView) {

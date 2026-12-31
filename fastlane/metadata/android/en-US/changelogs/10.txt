@@ -1,0 +1,3 @@
+Find duplicates: FileFold compares what is in your files and shows those that are the same, whatever they are called. It is in the menu of every folder, and on the home page for all of internal storage.
+
+Tick the copies you do not need and they go to the trash, with Undo. One of each always stays. Files that belong to programs, and those of other apps, are shown but not ticked.

@@ -61,8 +61,10 @@ import io.github.l0gic0l.filefold.util.FileClues
 import io.github.l0gic0l.filefold.util.Place
 import io.github.l0gic0l.filefold.ai.TritomiteWriter
 import io.github.l0gic0l.filefold.ai.Writer
+import io.github.l0gic0l.filefold.core.Duplicates
 import io.github.l0gic0l.filefold.core.OrganizeJournal
 import io.github.l0gic0l.filefold.core.Organizer
+import io.github.l0gic0l.filefold.ui.duplicates.DuplicatesSession
 import io.github.l0gic0l.filefold.ui.organizer.OrganizerSession
 import io.github.l0gic0l.filefold.util.RecentFiles
 import io.github.l0gic0l.filefold.util.Storage
@@ -175,6 +177,10 @@ class BrowserViewModel(app: Application, internal val writer: Writer) : AndroidV
 
     /** Suggestions for files, over everything else while there are any. */
     var organizer by mutableStateOf<OrganizerSession?>(null)
+        private set
+
+    /** The look for duplicates that is on screen, if any. */
+    var duplicates by mutableStateOf<DuplicatesSession?>(null)
         private set
 
     private val organizeJournal = OrganizeJournal(File(app.noBackupFilesDir, "organized"))
@@ -1370,24 +1376,52 @@ class BrowserViewModel(app: Application, internal val writer: Writer) : AndroidV
                     UiMessage("Deleted ${plural(entries.size, "item")} for good")
                 }
             }
-            deletesToTrash && !permanently -> runTask("Moving to trash") { progress ->
-                val entries = Trash.moveToTrash(files, ::volumeRootOf, progress)
-                UiMessage("Moved ${plural(entries.size, "item")} to the trash", "Undo") {
-                    viewModelScope.launch {
-                        try {
-                            val restored = withContext(Dispatchers.IO) { Trash.restore(entries) }
-                            message("Restored ${plural(restored.size, "item")}")
-                        } catch (e: IOException) {
-                            message(e.message ?: "Could not restore")
-                        }
-                        loadAll()
-                    }
-                }
-            }
+            deletesToTrash && !permanently -> runTask("Moving to trash") { progress -> trash(files, progress) }
             else -> runTask("Deleting") { progress ->
                 FileOps.delete(files, progress)
                 UiMessage("Deleted ${plural(files.size, "item")}")
             }
+        }
+    }
+
+    /** Moves [files] to the trash, and offers to undo that. */
+    private fun trash(files: List<File>, progress: Progress): UiMessage {
+        val entries = Trash.moveToTrash(files, ::volumeRootOf, progress)
+        return UiMessage("Moved ${plural(entries.size, "item")} to the trash", "Undo") {
+            viewModelScope.launch {
+                try {
+                    val restored = withContext(Dispatchers.IO) { Trash.restore(entries) }
+                    message("Restored ${plural(restored.size, "item")}")
+                } catch (e: IOException) {
+                    message(e.message ?: "Could not restore")
+                }
+                loadAll()
+            }
+        }
+    }
+
+    /** Looks for files with the same contents in the open folder, or from the home page in all of internal storage. */
+    fun findDuplicates() {
+        clearSelection()
+        duplicates = DuplicatesSession(currentDir() ?: Storage.primaryRoot, settings.showHidden, viewModelScope)
+    }
+
+    fun closeDuplicates() {
+        duplicates?.stop()
+        duplicates = null
+    }
+
+    /** Moves the copies the user left ticked to the trash, even if deleting usually goes around it. */
+    fun trashDuplicates() {
+        val session = duplicates ?: return
+        val groups = session.groups.orEmpty()
+        // A copy that is open with changes is no longer one.
+        val editing = (detail?.takeIf { it.isDirty }?.target as? DetailTarget.Disk)?.path
+        val chosen = session.chosen.filterTo(HashSet()) { it.path != editing }
+        closeDuplicates()
+        runTask("Moving to trash") { progress ->
+            val files = Duplicates.stillSafe(groups, chosen)
+            if (files.isEmpty()) UiMessage("Nothing was deleted: the files have changed since") else trash(files, progress)
         }
     }
 

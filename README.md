@@ -205,6 +205,14 @@ do it.
   trash folder (`.FileFoldTrash`, hidden, and ignored by gallery apps).
 - The delete dialog can skip the trash, and Settings can turn it off.
 
+**Duplicates**
+- **Find duplicates** in a folder's menu, or on the home page for all of internal storage, finds files with the same
+  contents, whatever they are called.
+- The copies are ticked for you, except for source code and other files that programs need, and those in the folders of
+  other apps. One of each always stays.
+- The ticked ones go to the trash, also if deleting usually goes around it, and **Undo** brings them back. A file that
+  has changed since it was compared is left alone.
+
 **Batch rename**
 - Select several items and choose **Rename all**. The new name is a template:
   `{name}` is the old name, `{n}` a counter and `{date}` the day the file was
@@ -383,3 +391,7 @@ archive work uses Apache Commons Compress, XZ for Java, junrar, and Zip4j for ZI
 ## Licence
 
 MIT. See [LICENSE](LICENSE).
+
+## Roadmap
+
+What comes next is in [ROADMAP.md](ROADMAP.md).
