@@ -61,7 +61,12 @@ object Organizer {
         FileKind.CODE, FileKind.WEB, FileKind.DATA, FileKind.DATABASE, FileKind.EXECUTABLE, FileKind.KEY, FileKind.SUBTITLE, FileKind.FONT,
     )
 
-    fun mayRename(file: File): Boolean = FileTypes.kindOf(file.name) !in keepName
+    /**
+     * Whether a new name can be any better than the old one. Without knowing the contents a model
+     * only rewords the old name, and tends to lose a number or the time of day on the way.
+     */
+    private fun mayRename(subject: Subject): Boolean =
+        FileTypes.kindOf(subject.file.name).let { it !in keepName && it != FileKind.IMAGE } && subject.clue.isNotBlank()
 
     /** Those of [files] that can be organized: finished, visible files, not folders. */
     fun candidates(files: List<File>): List<File> =
@@ -83,19 +88,19 @@ object Organizer {
             appendLine("New name: short and clear, 2 to 6 words, without the extension. Use only what the old name, the date or the contents tell you. Never guess. If they do not tell what the file is, or the old name is already clear, write -")
         }
         if (aim.folders) {
-            appendLine("Folder: one or two words, such as Invoices or Travel. Use few folders, and use the ones that exist where they fit. If no folder fits, write -")
+            appendLine("Folder: the subject of the file in one or two words, such as Invoices, Travel, Photos, Music, Work or Apps. Give files of the same sort the same folder, and use the folders that exist where they fit. Write - only if you cannot tell what a file is.")
         }
         appendLine("Example:")
         append(
             when (aim) {
-                Aim.BOTH -> "1 | Acme invoice March 2026 | Invoices\n2 | - | Photos"
+                Aim.BOTH -> "1 | Acme invoice March 2026 | Invoices\n2 | - | Photos\n3 | Guitar lesson notes | Music"
                 Aim.NAMES -> "1 | Acme invoice March 2026\n2 | -"
-                Aim.FOLDERS -> "1 | Invoices\n2 | -"
+                Aim.FOLDERS -> "1 | Invoices\n2 | Photos\n3 | -"
             },
         )
     }
 
-    fun prompt(subjects: List<Subject>, folders: Collection<String>, zone: ZoneId = ZoneId.systemDefault()): String = buildString {
+    fun prompt(subjects: List<Subject>, folders: Collection<String>, aim: Aim = Aim.BOTH, zone: ZoneId = ZoneId.systemDefault()): String = buildString {
         if (folders.isNotEmpty()) appendLine("Folders that exist: " + folders.take(30).joinToString(", ") { oneLine(it, 40) })
         appendLine("Files:")
         subjects.forEachIndexed { i, s ->
@@ -103,6 +108,15 @@ object Organizer {
             if (s.clue.isNotBlank()) append(" Contents: ${oneLine(s.clue, CLUE_LENGTH)}")
             appendLine()
         }
+        // Small models do best with the task last.
+        append("Now write one line for each of the ${subjects.size} files: ")
+        append(
+            when (aim) {
+                Aim.BOTH -> "number | new name | folder"
+                Aim.NAMES -> "number | new name"
+                Aim.FOLDERS -> "number | folder"
+            },
+        )
     }
 
     private val day = DateTimeFormatter.ofPattern("yyyy-MM-dd")
@@ -125,7 +139,7 @@ object Organizer {
             if (index in found) continue
             val parts = match.groupValues[2].split('|')
             val old = subject.file.name
-            val name = parts[0].takeIf { aim.names && mayRename(subject.file) }?.let { cleanName(it, old) }?.takeIf { grounded(it, subject, zone) }
+            val name = parts[0].takeIf { aim.names && mayRename(subject) }?.let { cleanName(it, old) }?.takeIf { grounded(it, subject, zone) }
             val folder = parts.getOrNull(if (aim == Aim.FOLDERS) 0 else 1)?.takeIf { aim.folders }?.let(::cleanFolder)
             // The folder the file is in already is no news.
             val new = Suggestion(subject.file, name ?: old, folder?.takeUnless { it.equals(subject.file.parentFile?.name, ignoreCase = true) })
@@ -145,6 +159,7 @@ object Organizer {
         var stem = tidy(typed)
         // Models like to add an extension, and not always the right one.
         if (extension.isNotEmpty() && stem.endsWith(extension, ignoreCase = true)) stem = stem.dropLast(extension.length)
+        else if (extension.isNotEmpty() && stem.endsWith(" " + extension.drop(1), ignoreCase = true)) stem = stem.dropLast(extension.length)
         else if (FileTypes.kindOf(stem) != FileKind.OTHER) stem = stem.substringBeforeLast('.')
         stem = tidy(stem.take(NAME_LENGTH))
         return if (stem.isEmpty()) null else (stem + extension).takeIf { FileOps.validateName(it) == null }

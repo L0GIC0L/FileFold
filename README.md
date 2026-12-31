@@ -36,7 +36,8 @@ Android 17 (API 37) and runs on Android 11 (API 30) and newer.
   they are in. Source code, databases and other files that programs find by name keep theirs.
 - The AI is the model in [Tritomite](https://github.com/L0GIC0L/Tritomite), an app of its own, and runs on the
   phone. It gets names, dates and the beginning of documents (PDFs from Android 15 on), and cannot see what is
-  in a picture. A name that says something not found in any of these is dropped. Everything else in FileFold
+  in a picture. Files whose contents it does not know
+  keep their names, and a name that says something not found in any of these is dropped. Everything else in FileFold
   works without Tritomite.
 
 **Background tasks**

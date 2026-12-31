@@ -93,7 +93,7 @@ class OrganizerSession(
             .forEach { folders[it.name.lowercase()] = it.name }
         for (batch in files.chunked(Organizer.BATCH)) {
             val subjects = withContext(io) { batch.map { Organizer.Subject(it, clue(it)) } }
-            val answer = write(Organizer.system(asked), Organizer.prompt(subjects, if (asked.folders) folders.values else emptyList()), Organizer.ANSWER_TOKENS)
+            val answer = write(Organizer.system(asked), Organizer.prompt(subjects, if (asked.folders) folders.values else emptyList(), asked), Organizer.ANSWER_TOKENS)
             val new = Organizer.read(answer, subjects, asked)
             new.forEach { s -> s.folder?.let { folders.putIfAbsent(it.lowercase(), it) } }
             val known = rows.map { it.suggestion } + new
