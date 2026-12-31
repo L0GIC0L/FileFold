@@ -345,6 +345,14 @@ internal fun SearchFilters(vm: BrowserViewModel, query: SearchQuery) {
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier.fillMaxWidth(),
         ) {
+            // Only for the phone's own files: what is packed or on a drive would have to be fetched first.
+            if (vm.location is Location.Disk) item(key = "inside") {
+                FilterChip(
+                    selected = query.inside,
+                    onClick = { vm.updateSearch(query.copy(inside = !query.inside)) },
+                    label = { Text("Inside files") },
+                )
+            }
             items(SortGroup.entries.filter { it != SortGroup.OTHER }, key = { it.name }) { group ->
                 FilterChip(
                     selected = query.group == group,

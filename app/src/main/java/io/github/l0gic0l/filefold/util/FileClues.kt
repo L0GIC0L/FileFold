@@ -5,6 +5,7 @@ import android.graphics.pdf.PdfRenderer
 import android.media.ExifInterface
 import android.os.Build
 import android.os.ParcelFileDescriptor
+import io.github.l0gic0l.filefold.core.Contents
 import io.github.l0gic0l.filefold.core.FileKind
 import io.github.l0gic0l.filefold.core.FileTypes
 import io.github.l0gic0l.filefold.core.TextDocument
@@ -48,12 +49,19 @@ object FileClues {
     }
 
     /** Android reads the text of a PDF from version 15 on. A scan has none. */
-    private fun pdf(file: File): String {
+    private fun pdf(file: File, pages: Int = 1): String {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM) return ""
         ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { from ->
-            PdfRenderer(from).use { pdf -> pdf.openPage(0).use { page -> return page.textContents.joinToString(" ") { it.text } } }
+            PdfRenderer(from).use { pdf ->
+                return (0 until minOf(pages, pdf.pageCount)).joinToString("\n") { n -> pdf.openPage(n).use { page -> page.textContents.joinToString(" ") { it.text } } }
+            }
         }
     }
+
+    /** All of a file's words, for searching. Of a long PDF only the first [PAGES] pages. */
+    fun words(file: File): String = Contents.of(file) { pdf(it, PAGES) }
+
+    private const val PAGES = 300
 
     /** Office files are ZIPs with their text in one of these. */
     private fun office(file: File): String = ZipFile(file).use { zip ->

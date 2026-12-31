@@ -9,6 +9,8 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
 import java.util.concurrent.CancellationException
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 
 class FileSearchTest {
 
@@ -139,5 +141,54 @@ class FileSearchTest {
         write("a/b/c/.hidden", bytes = 50)
         assertEquals(400L, FileSearch.folderSize(File(tmp.root, "a")))
         assertEquals(0L, FileSearch.folderSize(File(tmp.root, "missing")))
+    }
+
+    private fun inside(text: String, group: SortGroup? = null): Map<String, String?> {
+        val found = ArrayList<FileItem>()
+        FileSearch.search(tmp.root, SearchQuery(text, group = group, inside = true), false, now) { found += it }
+        return found.associate { it.name to it.excerpt }
+    }
+
+    private fun zip(name: String, vararg entries: Pair<String, String>) = ZipOutputStream(write(name).outputStream()).use { out ->
+        for ((path, text) in entries) { out.putNextEntry(ZipEntry(path)); out.write(text.toByteArray()) }
+    }
+
+    @Test
+    fun `finds words inside files after those in names`() {
+        write("a/notes.txt").writeText("Shopping\nThe Rent is due\ton Friday")
+        write("z rent.txt")
+        write("photo.jpg").writeText("rent")
+        write(".hidden.txt").writeText("rent")
+        assertEquals(listOf("z rent.txt" to null, "notes.txt" to "Shopping The Rent is due on Friday"), inside("rent").toList())
+        assertEquals("only when asked", listOf("z rent.txt"), find(SearchQuery("rent")))
+        assertEquals("some words in the name, others inside", setOf("notes.txt"), inside("notes friday").keys)
+        assertEquals("every word must be there", emptySet<String>(), inside("rent monday").keys)
+        assertEquals("a pattern is about names", setOf("z rent.txt"), inside("z*").keys)
+        assertEquals(emptySet<String>(), inside("friday", SortGroup.CODE).keys)
+    }
+
+    @Test
+    fun `finds words in documents`() {
+        zip("word.docx", "word/document.xml" to "<w:p><w:r><w:t>The ten</w:t></w:r><w:r><w:t>ancy &amp; more</w:t></w:r></w:p><w:p><w:t>Next</w:t></w:p>", "word/styles.xml" to "<w:style w:name=\"tenancy\"/>")
+        zip("sheet.xlsx", "xl/sharedStrings.xml" to "<sst><si><t>Tenancy</t></si><si><t>Costs</t></si></sst>")
+        zip("slides.pptx", "ppt/slides/slide10.xml" to "<a:p><a:t>last tenancy</a:t></a:p>", "ppt/slides/slide2.xml" to "<a:p><a:t>first</a:t></a:p>")
+        zip("open.odt", "content.xml" to "<text:p>Our<text:s/>tenancy&#8217;s end</text:p>")
+        zip("book.epub", "OEBPS/one.xhtml" to "<html><style>p { x: tenancy }</style><p>A <i>ten</i>ancy</p></html>")
+        write("page.html").writeText("<p class=\"tenancy\">nothing</p>")
+        write("broken.docx").writeText("tenancy")
+        assertEquals(
+            mapOf("word.docx" to "The tenancy & more Next", "sheet.xlsx" to "Tenancy Costs", "slides.pptx" to "first last tenancy", "open.odt" to "Our tenancy’s end", "book.epub" to "A tenancy"),
+            inside("tenancy"),
+        )
+    }
+
+    @Test
+    fun `an excerpt is cut at words`() {
+        val text = "one two three four five six seven eight nine ten " + "word ".repeat(60)
+        val cut = Contents.excerpt(text, listOf("TEN"))!!
+        assertTrue(cut, cut.startsWith("…") && " ten word" in cut && cut.endsWith("…") && cut.length < 130)
+        assertTrue(cut, cut.drop(1).substringBefore(' ') in text.split(' '))
+        assertEquals("…needle", Contents.excerpt("x".repeat(100) + " needle", listOf("needle")))
+        assertEquals("a < b & c &x", Contents.words("a &lt; b &amp; c &x"))
     }
 }
