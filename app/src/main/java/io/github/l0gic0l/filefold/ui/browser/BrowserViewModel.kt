@@ -25,6 +25,7 @@ import io.github.l0gic0l.filefold.archive.Archives
 import io.github.l0gic0l.filefold.core.AutoSortMode
 import io.github.l0gic0l.filefold.core.AutoSorter
 import io.github.l0gic0l.filefold.core.BatchRename
+import io.github.l0gic0l.filefold.core.Compare
 import io.github.l0gic0l.filefold.core.FileSearch
 import io.github.l0gic0l.filefold.core.NaturalOrder
 import io.github.l0gic0l.filefold.core.SearchQuery
@@ -1099,6 +1100,25 @@ class BrowserViewModel(app: Application, internal val writer: Writer) : AndroidV
 
     fun invertSelection() {
         pane.selection = items.mapNotNullTo(HashSet()) { item -> item.path.takeIf { it !in selection } }
+    }
+
+    /** Whether both sides of split view show a folder whose files can be told apart. */
+    val canCompare: Boolean get() = isSplit && panes.all { it.location is Location.Disk || it.location is Location.Remote }
+
+    /** Selects what the other side of split view does not have, or has in an older version, ready to be copied there. */
+    fun compareSides() {
+        if (!canCompare) return
+        val other = panes.first { it !== pane }
+        when {
+            pane.location == other.location -> message("Both sides show the same folder")
+            pane.loading || other.loading -> message("Still reading the folders. Try again in a moment.")
+            pane.error != null || other.error != null -> message("One of the folders could not be read")
+            else -> {
+                val found = Compare.folders(items, other.rawItems, sameClock = panes.all { it.location is Location.Disk })
+                pane.selection = found.all
+                message(Compare.words(found)?.let { "$it. Copy, then paste on the other side." } ?: "The other side has everything that is here")
+            }
+        }
     }
 
     /** Puts the full path of [item] on the system clipboard. */

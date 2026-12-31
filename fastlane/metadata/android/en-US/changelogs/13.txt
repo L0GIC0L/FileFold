@@ -1,0 +1,1 @@
+Compare two folders. Open both in split view and choose "Select what the other side lacks" in the menu: FileFold selects the files and folders that are only on this side, and the files that are newer here. Copy them, then paste on the other side. It works with network drives too.

@@ -25,6 +25,9 @@ Android 17 (API 37) and runs on Android 11 (API 30) and newer.
   The handle between the two sides resizes them.
 - The side you last touched is the one the top bar, menu and keyboard act on;
   it has a coloured outline. Back moves up a folder on that side.
+- **Select what the other side lacks**, in the menu, compares the two folders. It
+  selects what is only on this side and the files that are newer here, to copy
+  and paste over. A folder that is on both sides is not looked into.
 - Tabs and split view are restored when you open the app again.
 
 **Organize with AI**

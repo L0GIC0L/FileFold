@@ -7,6 +7,7 @@ Work goes from the top down, in small releases. The order changes when using the
 
 ## Done
 
+- **1.12.0** Compare the two folders of split view, and select what the other side lacks.
 - **1.11.0** Search inside files: text, office documents, e-books and PDFs.
 - **1.10.0** Free up space: one page for the trash, duplicates, installers, large files and old downloads.
 - **1.9.0** Finds duplicate files and moves the copies to the trash.
@@ -14,12 +15,11 @@ Work goes from the top down, in small releases. The order changes when using the
 
 ## Next
 
-- **Compare two folders.** In split view, mark what is only on one side or newer there, and copy what is missing.
+- **Thumbnails for PDFs and album covers.**
+- **Folders on the home screen.** A shortcut to any folder, and a widget for the favourites.
 
 ## Later
 
-- Thumbnails for PDFs and album covers.
-- Shortcuts to folders on the home screen, and a widget for the favourites.
 - Keep a folder on a network drive in step with one on the phone, such as the camera's.
 - Wi-Fi sharing from phone to phone without a server.
 - Documents and spreadsheets in a simple viewer.
