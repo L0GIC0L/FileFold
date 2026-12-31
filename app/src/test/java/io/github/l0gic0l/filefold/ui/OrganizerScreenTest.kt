@@ -15,7 +15,6 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
@@ -114,7 +113,7 @@ class OrganizerScreenTest {
     }
 
     private fun suggest() {
-        compose.onNodeWithText("Suggest").performScrollTo().performClick()
+        compose.onNodeWithText("Suggest").performClick()
         until { shows("4 of 4 chosen") }
     }
 
@@ -142,6 +141,13 @@ class OrganizerScreenTest {
         assertTrue(compose.onNodeWithText("Change 4 files").fetchSemanticsNode().boundsInWindow.left >= hinge.right)
         assertTrue(compose.onNodeWithText("Garden plan.txt").fetchSemanticsNode().boundsInWindow.right <= hinge.left)
         picture("book-organize")
+    }
+
+    @Test
+    @Config(qualifiers = "w320dp-h500dp-mdpi")
+    fun theButtonIsInViewOnASmallScreenToo() {
+        open()
+        compose.onNodeWithText("Suggest").assertIsDisplayed()
     }
 
     @Test
@@ -190,7 +196,7 @@ class OrganizerScreenTest {
     fun withoutTritomiteItSaysWhereToGetIt() {
         writer.state.value = WriterState(installed = false, ready = false)
         open()
-        compose.onNodeWithText("Get Tritomite").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Get Tritomite").assertIsDisplayed()
         assertTrue(compose.onAllNodesWithText("Suggest").fetchSemanticsNodes().isEmpty())
         picture("light-organize-without")
         writer.state.value = WriterState(installed = true, ready = false)
@@ -204,7 +210,7 @@ class OrganizerScreenTest {
         val never = CompletableDeferred<String>()
         writer.answer = { never.await() }
         open()
-        compose.onNodeWithText("Suggest").performScrollTo().performClick()
+        compose.onNodeWithText("Suggest").performClick()
         until { shows("Reading the first files") }
         tap("Stop here")
         until { shows("What should it suggest?") }

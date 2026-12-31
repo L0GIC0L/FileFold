@@ -126,37 +126,43 @@ private fun StartPage(session: OrganizerSession, writer: Writer) {
     val states = remember(writer) { writer.state }
     val state by states.collectAsStateWithLifecycle<WriterState?>(null)
     val scheme = MaterialTheme.colorScheme
-    Column(
-        Modifier.widthIn(max = 600.dp).fillMaxSize().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        ShapeBadge(Icons.Default.AutoAwesome, Badge.PUFFY, scheme.primaryContainer, scheme.onPrimaryContainer, size = 88.dp)
-        Text("${files(session.files.size)} in ${session.folder.name}", style = MaterialTheme.typography.titleLarge)
-        if (session.leftOut > 0) {
-            Text("That's the most in one go. ${files(session.leftOut)} more can follow in the next.", style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant)
+    Column(Modifier.widthIn(max = 600.dp).fillMaxSize().navigationBarsPadding().padding(horizontal = 16.dp)) {
+        // The button stays in view however little room there is.
+        Column(
+            Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(vertical = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            ShapeBadge(Icons.Default.AutoAwesome, Badge.PUFFY, scheme.primaryContainer, scheme.onPrimaryContainer, size = 88.dp)
+            Text("${files(session.files.size)} in ${session.folder.name}", style = MaterialTheme.typography.titleLarge)
+            if (session.leftOut > 0) {
+                Text("That's the most in one go. ${files(session.leftOut)} more can follow in the next.", style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant)
+            }
+            session.trouble?.let { Text(it, color = scheme.error) }
+            Card {
+                Text("What should it suggest?", style = MaterialTheme.typography.titleMedium)
+                ConnectedChoice(Organizer.Aim.entries.map { it.label }, session.aim.ordinal) { session.aim = Organizer.Aim.entries[it] }
+            }
+            Card {
+                Fact(Icons.Default.Check, "You decide", "You see every old and new name first. Nothing changes until you say so.")
+                Fact(Icons.AutoMirrored.Filled.Undo, "One tap undoes it all", "Files are never deleted or overwritten.")
+                Fact(Icons.Default.PhoneAndroid, "Stays on this phone", "The AI reads names, dates and the beginning of documents. It can't see what is in a picture.")
+            }
         }
-        session.trouble?.let { Text(it, color = scheme.error) }
-        Card {
-            Text("What should it suggest?", style = MaterialTheme.typography.titleMedium)
-            ConnectedChoice(Organizer.Aim.entries.map { it.label }, session.aim.ordinal) { session.aim = Organizer.Aim.entries[it] }
-        }
-        Card {
-            Fact(Icons.Default.Check, "You decide", "You see every old and new name first. Nothing changes until you say so.")
-            Fact(Icons.AutoMirrored.Filled.Undo, "One tap undoes it all", "Files are never deleted or overwritten.")
-            Fact(Icons.Default.PhoneAndroid, "Stays on this phone", "The AI reads names, dates and the beginning of documents. It can't see what is in a picture.")
-        }
-        when {
-            state == null -> Spacer(Modifier.height(48.dp))
-            state!!.ready -> Button(onClick = session::start, Modifier.fillMaxWidth()) { Text("Suggest") }
-            else -> {
-                Text(
-                    if (state!!.installed) "Tritomite has no AI model yet. Get one there, then come back." else "The AI lives in Tritomite, an app of its own that all your apps can share.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = scheme.onSurfaceVariant,
-                )
-                Button(onClick = { runCatching { context.startActivity(writer.opening()) } }, Modifier.fillMaxWidth()) {
-                    Text(if (state!!.installed) "Open Tritomite" else "Get Tritomite")
+        val now = state
+        Column(Modifier.padding(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            when {
+                now == null -> Spacer(Modifier.height(48.dp))
+                now.ready -> Button(onClick = session::start, Modifier.fillMaxWidth()) { Text("Suggest") }
+                else -> {
+                    Text(
+                        if (now.installed) "Tritomite has no AI model yet. Get one there, then come back." else "The AI lives in Tritomite, an app of its own that all your apps can share.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = scheme.onSurfaceVariant,
+                    )
+                    Button(onClick = { runCatching { context.startActivity(writer.opening()) } }, Modifier.fillMaxWidth()) {
+                        Text(if (now.installed) "Open Tritomite" else "Get Tritomite")
+                    }
                 }
             }
         }
