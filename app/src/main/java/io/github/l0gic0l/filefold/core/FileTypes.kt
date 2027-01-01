@@ -94,6 +94,8 @@ object FileTypes {
     fun hasThumbnail(name: String, kind: FileKind): Boolean = when (kind) {
         FileKind.IMAGE -> isPreviewableImage(name)
         FileKind.VIDEO, FileKind.PDF, FileKind.AUDIO -> true
+        // ZIP files with a picture inside. The other formats are not.
+        FileKind.EBOOK -> extensionOf(name) == "epub" || extensionOf(name) == "cbz"
         else -> false
     }
 

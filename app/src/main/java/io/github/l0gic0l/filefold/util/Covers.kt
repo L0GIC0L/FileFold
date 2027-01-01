@@ -20,11 +20,11 @@ import io.github.l0gic0l.filefold.core.FileKind
 import io.github.l0gic0l.filefold.core.FileTypes
 import java.io.File
 
-/** The pictures that stand for files which are not pictures themselves: a PDF's first page and a song's album cover. */
+/** The pictures that stand for files which are not pictures themselves: a PDF's first page, a song's album cover and a book's cover. */
 object Covers {
     private const val LARGEST = 1024
 
-    /** Makes the image loader draw thumbnails of videos, PDFs and music as well as of pictures. Once for the whole app. */
+    /** Makes the image loader draw thumbnails of videos, PDFs, music and books as well as of pictures. Once for the whole app. */
     fun install() = SingletonImageLoader.setSafe(::loader)
 
     fun loader(context: Context): ImageLoader = ImageLoader.Builder(context).components {
@@ -62,6 +62,13 @@ object Covers {
         } finally {
             retriever.release()
         } ?: return null
+        return picture(bytes, width)
+    }
+
+    /** The cover of an e-book or a comic, about [width] pixels wide, or null if it has none. */
+    fun book(file: File, width: Int): Bitmap? = BookCover.read(file)?.let { picture(it, width) }
+
+    private fun picture(bytes: ByteArray, width: Int): Bitmap? {
         val size = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, size)
         val options = BitmapFactory.Options().apply { inSampleSize = sample(minOf(size.outWidth, size.outHeight), width.coerceIn(1, LARGEST)) }
@@ -90,6 +97,7 @@ private class CoverDecoder(private val file: File, private val options: Options,
             return when (FileTypes.kindOf(file.name)) {
                 FileKind.PDF -> CoverDecoder(file, options, Covers::firstPage)
                 FileKind.AUDIO -> CoverDecoder(file, options, Covers::album)
+                FileKind.EBOOK -> if (FileTypes.hasThumbnail(file.name, FileKind.EBOOK)) CoverDecoder(file, options, Covers::book) else null
                 else -> null
             }
         }
