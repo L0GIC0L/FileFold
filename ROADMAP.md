@@ -7,6 +7,7 @@ Work goes from the top down, in small releases. The order changes when using the
 
 ## Done
 
+- **1.15.0** A widget with the favourites and what is new in them today.
 - **1.14.0** Folders as icons on the home screen, and favourites in the menu of FileFold's own icon.
 - **1.13.0** Thumbnails for PDFs and album covers.
 - **1.12.0** Compare the two folders of split view, and select what the other side lacks.
@@ -17,14 +18,13 @@ Work goes from the top down, in small releases. The order changes when using the
 
 ## Next
 
-- **A widget for the favourites**, with what is new in them.
 - **Covers for e-books**, as PDFs and songs already have.
+- **Documents and spreadsheets** in a simple viewer.
 
 ## Later
 
 - Keep a folder on a network drive in step with one on the phone, such as the camera's.
 - Wi-Fi sharing from phone to phone without a server.
-- Documents and spreadsheets in a simple viewer.
 - Try the organizer with a larger model, once it has proved itself on real folders.
 
 ## Stays as it is

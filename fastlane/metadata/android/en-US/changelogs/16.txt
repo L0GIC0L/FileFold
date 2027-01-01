@@ -1,0 +1,1 @@
+A widget for your home screen: your favourite folders, with how many files are new in each today and the latest one. Tap a folder to open it.
