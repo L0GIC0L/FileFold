@@ -72,6 +72,7 @@ import io.github.l0gic0l.filefold.ui.duplicates.DuplicatesSession
 import io.github.l0gic0l.filefold.ui.organizer.OrganizerSession
 import io.github.l0gic0l.filefold.util.RecentFiles
 import io.github.l0gic0l.filefold.util.Shortcuts
+import io.github.l0gic0l.filefold.widget.FavoritesWidget
 import io.github.l0gic0l.filefold.util.Storage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -289,7 +290,10 @@ class BrowserViewModel(app: Application, internal val writer: Writer) : AndroidV
                     }
                     new.sort != old.sort -> panes.forEach(::applyFilterAndSort)
                 }
-                if (first || new.favorites != old.favorites) withContext(Dispatchers.IO) { Shortcuts.showInMenu(getApplication(), new.favorites, ::labelOf) }
+                if (first || new.favorites != old.favorites) withContext(Dispatchers.IO) {
+                    Shortcuts.showInMenu(getApplication(), new.favorites, ::labelOf)
+                    FavoritesWidget.refresh(getApplication())
+                }
                 first = false
             }
         }
@@ -592,6 +596,11 @@ class BrowserViewModel(app: Application, internal val writer: Writer) : AndroidV
     fun addToHomeScreen(path: String) {
         if (!Shortcuts.pin(getApplication(), path, labelOf(path))) message("Your home screen doesn't take shortcuts")
         clearSelection()
+    }
+
+    /** Called when the app leaves the screen: files may have come and gone. */
+    fun onStop() {
+        viewModelScope.launch(Dispatchers.IO) { FavoritesWidget.refresh(getApplication()) }
     }
 
     /** Called when the app returns to the foreground: storage may have been plugged in and files changed elsewhere. */

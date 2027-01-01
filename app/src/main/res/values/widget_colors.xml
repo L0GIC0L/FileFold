@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The widget's colours. -->
+<resources>
+    <color name="widget_surface">#FFEDF0FA</color>
+    <color name="widget_text">#FF191C20</color>
+    <color name="widget_quiet">#FF44474F</color>
+    <color name="widget_accent">#FF1E5FC4</color>
+    <color name="widget_badge">#FFD7E3FF</color>
+    <color name="widget_on_badge">#FF0B3A80</color>
+</resources>

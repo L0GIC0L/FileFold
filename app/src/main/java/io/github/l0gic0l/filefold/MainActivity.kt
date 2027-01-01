@@ -84,7 +84,9 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         super.onStop()
         // Turning the phone or a theme change only rebuilds the screen; the app has not been left.
-        if (!isChangingConfigurations) FileTasks.onVisibleChanged(this, visible = false)
+        if (isChangingConfigurations) return
+        FileTasks.onVisibleChanged(this, visible = false)
+        browser.onStop()
     }
 
     /** FileFold is already running and another app asks it to open something. */

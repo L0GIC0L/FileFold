@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="widget_name">Favourites</string>
+    <string name="widget_description">Your favourite folders, and what is new in them today</string>
+    <string name="widget_empty">Mark a folder as a favourite to see it here.</string>
+    <string name="widget_nothing_new">Nothing new today</string>
+    <!-- How many files are new, and the name of the latest. -->
+    <string name="widget_new">%1$d new · %2$s</string>
+    <string name="widget_sample_name">Downloads</string>
+    <string name="widget_sample_new">3 new · Tickets.pdf</string>
+</resources>

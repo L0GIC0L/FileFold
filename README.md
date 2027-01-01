@@ -122,6 +122,8 @@ Android 17 (API 37) and runs on Android 11 (API 30) and newer.
   Hold FileFold's icon on the home screen to open the first four directly.
 - **Add to home screen**, in a folder's menu or with a folder selected, gives
   that folder an icon of its own there.
+- The **Favourites** widget lists your favourites with how many files came in
+  or changed during the last day, and the latest one. A tap opens the folder.
 - **Storage usage** (in the menu) adds up what each sub-folder holds, puts
   the biggest first with a bar for its share, and shows how full the volume
   is. It stays on as you move between folders. The drawer shows free space

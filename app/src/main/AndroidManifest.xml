@@ -149,6 +149,19 @@
             android:label="Settings"
             android:windowSoftInputMode="adjustResize" />
 
+        <!-- The favourites on the home screen. -->
+        <receiver
+            android:name=".widget.FavoritesWidget"
+            android:exported="false"
+            android:label="@string/widget_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/favorites_widget" />
+        </receiver>
+
         <!-- Keeps the app going while copies and transfers run in the background. -->
         <service
             android:name=".tasks.TaskService"
