@@ -119,6 +119,9 @@ Android 17 (API 37) and runs on Android 11 (API 30) and newer.
   with the **Add** button in that section (or **Add to favourites** in the
   folder's menu), or select one or more folders and choose **Add to
   favourites**. The × next to a favourite removes it.
+  Hold FileFold's icon on the home screen to open the first four directly.
+- **Add to home screen**, in a folder's menu or with a folder selected, gives
+  that folder an icon of its own there.
 - **Storage usage** (in the menu) adds up what each sub-folder holds, puts
   the biggest first with a bar for its share, and shows how full the volume
   is. It stays on as you move between folders. The drawer shows free space

@@ -32,6 +32,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.NoteAdd
 import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.automirrored.filled.ViewList
+import androidx.compose.material.icons.filled.AddToHomeScreen
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
@@ -224,6 +225,7 @@ private fun BrowserActions(vm: BrowserViewModel, inArchive: Boolean) {
                     } else {
                         item("Add to favourites", Icons.Default.StarBorder) { vm.toggleFavorite(location.path) }
                     }
+                    if (vm.canAddToHomeScreen) item("Add to home screen", Icons.Default.AddToHomeScreen) { vm.addToHomeScreen(location.path) }
                 }
                 Location.Trash -> item("Empty trash…", Icons.Default.DeleteForever) {
                     if (vm.items.isEmpty()) vm.message("The trash is already empty") else vm.dialog = BrowserDialog.EmptyTrash
@@ -440,6 +442,9 @@ private fun SelectionBar(vm: BrowserViewModel) {
                             } else {
                                 action("Add to favourites", Icons.Default.StarBorder) { vm.setFavorites(paths, pinned = true) }
                             }
+                        }
+                        if (single != null && single.isDirectory && vm.canAddToHomeScreen) {
+                            action("Add to home screen", Icons.Default.AddToHomeScreen) { vm.addToHomeScreen(single.path) }
                         }
                         if (single != null) {
                             action("Copy path", Icons.Default.Link) { vm.copyPath(single) }

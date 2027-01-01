@@ -48,6 +48,7 @@ import io.github.l0gic0l.filefold.ui.browser.BrowserViewModel
 import io.github.l0gic0l.filefold.ui.browser.Location
 import io.github.l0gic0l.filefold.ui.setAppContent
 import io.github.l0gic0l.filefold.util.Covers
+import io.github.l0gic0l.filefold.util.Shortcuts
 import io.github.l0gic0l.filefold.util.Storage
 import java.io.File
 
@@ -103,6 +104,7 @@ class MainActivity : ComponentActivity() {
                 intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString(),
                 intent.getStringExtra(Intent.EXTRA_SUBJECT),
             )
+            Shortcuts.OPEN_FOLDER -> intent.getStringExtra(Shortcuts.PATH)?.let(browser::openFolderFromOutside)
             Intent.ACTION_VIEW -> intent.data?.let { browser.openFromOutside(it, intent.type) }
         }
     }

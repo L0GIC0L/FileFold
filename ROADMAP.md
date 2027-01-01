@@ -7,6 +7,7 @@ Work goes from the top down, in small releases. The order changes when using the
 
 ## Done
 
+- **1.14.0** Folders as icons on the home screen, and favourites in the menu of FileFold's own icon.
 - **1.13.0** Thumbnails for PDFs and album covers.
 - **1.12.0** Compare the two folders of split view, and select what the other side lacks.
 - **1.11.0** Search inside files: text, office documents, e-books and PDFs.
@@ -16,7 +17,8 @@ Work goes from the top down, in small releases. The order changes when using the
 
 ## Next
 
-- **Folders on the home screen.** A shortcut to any folder, and a widget for the favourites.
+- **A widget for the favourites**, with what is new in them.
+- **Covers for e-books**, as PDFs and songs already have.
 
 ## Later
 
