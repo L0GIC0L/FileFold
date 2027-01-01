@@ -41,15 +41,13 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.IntentCompat
 import androidx.core.net.toUri
 import androidx.lifecycle.compose.LifecycleResumeEffect
-import coil3.ImageLoader
-import coil3.SingletonImageLoader
-import coil3.video.VideoFrameDecoder
 import io.github.l0gic0l.filefold.tasks.FileTasks
 import io.github.l0gic0l.filefold.ui.FileFoldApp
 import io.github.l0gic0l.filefold.ui.browser.BrowserDialog
 import io.github.l0gic0l.filefold.ui.browser.BrowserViewModel
 import io.github.l0gic0l.filefold.ui.browser.Location
 import io.github.l0gic0l.filefold.ui.setAppContent
+import io.github.l0gic0l.filefold.util.Covers
 import io.github.l0gic0l.filefold.util.Storage
 import java.io.File
 
@@ -61,10 +59,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        // Thumbnails for videos as well as pictures.
-        SingletonImageLoader.setSafe { context ->
-            ImageLoader.Builder(context).components { add(VideoFrameDecoder.Factory()) }.build()
-        }
+        Covers.install()
         // Not when the activity is only being recreated: that link was already opened.
         if (savedInstanceState == null) handleIntent(intent)
         setAppContent {

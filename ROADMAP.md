@@ -7,6 +7,7 @@ Work goes from the top down, in small releases. The order changes when using the
 
 ## Done
 
+- **1.13.0** Thumbnails for PDFs and album covers.
 - **1.12.0** Compare the two folders of split view, and select what the other side lacks.
 - **1.11.0** Search inside files: text, office documents, e-books and PDFs.
 - **1.10.0** Free up space: one page for the trash, duplicates, installers, large files and old downloads.
@@ -15,7 +16,6 @@ Work goes from the top down, in small releases. The order changes when using the
 
 ## Next
 
-- **Thumbnails for PDFs and album covers.**
 - **Folders on the home screen.** A shortcut to any folder, and a widget for the favourites.
 
 ## Later

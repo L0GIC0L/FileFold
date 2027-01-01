@@ -143,7 +143,7 @@ internal fun settingsPages(settings: AppSettings, act: SettingsActions): List<Se
             groups = listOf(
                 group("Lists") {
                     switch("Grid view", "Files as tiles instead of a list", Icons.Rounded.GridView, settings.gridView) { setGridView(it) }
-                    switch("Thumbnails", "Pictures and video frames instead of type icons", Icons.Rounded.Image, settings.showThumbnails) { setShowThumbnails(it) }
+                    switch("Thumbnails", "Pictures, video frames, PDF pages and album covers instead of type icons", Icons.Rounded.Image, settings.showThumbnails) { setShowThumbnails(it) }
                     switch("Folders first", "Folders above files", Icons.Rounded.FolderCopy, settings.sort.foldersFirst) { setSort(settings.sort.copy(foldersFirst = it)) }
                     switch("Show hidden files", "Files and folders whose names start with a dot", Icons.Rounded.Visibility, settings.showHidden) { setShowHidden(it) }
                 },

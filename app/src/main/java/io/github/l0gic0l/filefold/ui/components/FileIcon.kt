@@ -84,8 +84,8 @@ fun iconFor(kind: FileKind): ImageVector = when (kind) {
 }
 
 /**
- * A rounded tile with the file's type icon. Pictures and videos on disk show a
- * thumbnail instead once it has loaded.
+ * A rounded tile with the file's type icon. Pictures, videos, PDFs and songs with a
+ * cover show a thumbnail instead once it has loaded.
  */
 @Composable
 fun FileIcon(item: FileItem, size: Dp, modifier: Modifier = Modifier, showThumbnail: Boolean = true) {
@@ -99,12 +99,13 @@ fun FileIcon(item: FileItem, size: Dp, modifier: Modifier = Modifier, showThumbn
         if (!thumbnailLoaded) {
             Icon(iconFor(item.kind), contentDescription = null, tint = content, modifier = Modifier.size(size * 0.55f))
         }
-        val hasThumbnail = (item.kind == FileKind.IMAGE && FileTypes.isPreviewableImage(item.name)) || item.kind == FileKind.VIDEO
-        if (showThumbnail && hasThumbnail) {
+        if (showThumbnail && FileTypes.hasThumbnail(item.name, item.kind)) {
             AsyncImage(
                 model = File(item.path),
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
+                // The title of a document is at the top of its page.
+                alignment = if (item.kind == FileKind.PDF) Alignment.TopCenter else Alignment.Center,
                 modifier = Modifier.fillMaxSize(),
                 onSuccess = { thumbnailLoaded = true },
             )
@@ -112,14 +113,16 @@ fun FileIcon(item: FileItem, size: Dp, modifier: Modifier = Modifier, showThumbn
     }
 }
 
-/** A file kind's tile on its own, as in the info pane and the colour settings. */
+/** A file kind's tile on its own, as in the info pane and the colour settings. With a [cover], that file's picture once it has loaded. */
 @Composable
-fun KindBadge(kind: FileKind, size: Dp = 72.dp, modifier: Modifier = Modifier) {
+fun KindBadge(kind: FileKind, size: Dp = 72.dp, modifier: Modifier = Modifier, cover: File? = null) {
     val (container, content) = LocalFileColors.current[kind]
     Box(
         modifier.size(size).clip(corner(size * 0.28f)).background(container),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(iconFor(kind), contentDescription = null, tint = content, modifier = Modifier.size(size * 0.55f))
+        var loaded by remember(cover) { mutableStateOf(false) }
+        if (!loaded) Icon(iconFor(kind), contentDescription = null, tint = content, modifier = Modifier.size(size * 0.55f))
+        if (cover != null) AsyncImage(cover, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize(), onSuccess = { loaded = true })
     }
 }

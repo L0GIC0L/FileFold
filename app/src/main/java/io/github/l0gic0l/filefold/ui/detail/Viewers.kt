@@ -425,7 +425,7 @@ fun MediaScreen(vm: BrowserViewModel, target: DetailTarget, content: DetailConte
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center,
                     ) {
-                        KindBadge(FileKind.AUDIO, size = 120.dp)
+                        KindBadge(FileKind.AUDIO, size = 144.dp, cover = file)
                         Spacer(Modifier.height(16.dp))
                         val title = content.info.rows.firstOrNull { it.label == "Title" }?.value ?: file.nameWithoutExtension
                         Text(title, style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center, maxLines = 2)

@@ -1,0 +1,1 @@
+PDFs show their first page and songs show their album cover, in lists, in the grid and in the music player. The Thumbnails switch in Settings turns them off. Thumbnails of videos now also appear when another app asks you to pick a file.

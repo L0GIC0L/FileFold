@@ -90,6 +90,13 @@ object FileTypes {
 
     fun isPreviewableImage(name: String): Boolean = extensionOf(name) in previewableImage
 
+    /** Whether a file can have a small picture of its own in place of the icon for its type. */
+    fun hasThumbnail(name: String, kind: FileKind): Boolean = when (kind) {
+        FileKind.IMAGE -> isPreviewableImage(name)
+        FileKind.VIDEO, FileKind.PDF, FileKind.AUDIO -> true
+        else -> false
+    }
+
     /** True for files the editor should open straight away, rather than showing details. */
     fun isText(name: String): Boolean =
         kindOf(name).isText || extensionOf(name) == "svg" || name.lowercase() in textNames
