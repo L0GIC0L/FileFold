@@ -223,6 +223,33 @@ class AppTest {
     }
 
     @Test
+    fun foldersGoOnTheHomeScreen() {
+        val model = openApp()
+        val manager = compose.activity.getSystemService(android.content.pm.ShortcutManager::class.java)
+        shadowOf(manager).setIsRequestPinShortcutSupported(true)
+        val storage = android.os.Environment.getExternalStorageDirectory()
+        val folder = File(storage, "Plans").apply { mkdirs() }.path
+        val folders = (1..5).map { File(storage, "Trip $it").apply { mkdirs() }.path }
+        compose.runOnUiThread { model.navigate(Location.Disk(folder)) }
+        until { !model.loading }
+        compose.onNodeWithContentDescription("More options").performClick()
+        compose.waitForIdle()
+        picture("light-folder-menu")
+        tap("Add to home screen")
+        val pinned = manager.pinnedShortcuts.single()
+        assertEquals("Plans", pinned.shortLabel)
+        assertEquals(io.github.l0gic0l.filefold.util.Shortcuts.OPEN_FOLDER, pinned.intent!!.action)
+        assertEquals(folder, pinned.intent!!.getStringExtra("path"))
+        // Favourites are in the menu of the app's own icon, four at most, and leave it with their star.
+        compose.runOnUiThread { model.setFavorites(folders, pinned = true) }
+        until { manager.dynamicShortcuts.size == 4 }
+        assertEquals(listOf("Trip 1", "Trip 2", "Trip 3", "Trip 4"), manager.dynamicShortcuts.sortedBy { it.rank }.map { it.shortLabel.toString() })
+        compose.runOnUiThread { model.setFavorites(folders, pinned = false) }
+        until { manager.dynamicShortcuts.isEmpty() }
+        (folders + folder).forEach { File(it).deleteRecursively() }
+    }
+
+    @Test
     fun theSearchLooksInsideFiles() {
         val model = openApp()
         val storage = android.os.Environment.getExternalStorageDirectory()

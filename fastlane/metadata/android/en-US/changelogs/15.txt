@@ -1,0 +1,1 @@
+Put a folder on the home screen: choose "Add to home screen" in the folder's menu, or select the folder first. Holding FileFold's own icon now lists your first four favourites.

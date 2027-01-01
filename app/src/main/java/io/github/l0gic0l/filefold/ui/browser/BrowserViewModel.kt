@@ -71,6 +71,7 @@ import io.github.l0gic0l.filefold.ui.cleanup.CleanupSession
 import io.github.l0gic0l.filefold.ui.duplicates.DuplicatesSession
 import io.github.l0gic0l.filefold.ui.organizer.OrganizerSession
 import io.github.l0gic0l.filefold.util.RecentFiles
+import io.github.l0gic0l.filefold.util.Shortcuts
 import io.github.l0gic0l.filefold.util.Storage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -288,6 +289,7 @@ class BrowserViewModel(app: Application, internal val writer: Writer) : AndroidV
                     }
                     new.sort != old.sort -> panes.forEach(::applyFilterAndSort)
                 }
+                if (first || new.favorites != old.favorites) withContext(Dispatchers.IO) { Shortcuts.showInMenu(getApplication(), new.favorites, ::labelOf) }
                 first = false
             }
         }
@@ -578,6 +580,17 @@ class BrowserViewModel(app: Application, internal val writer: Writer) : AndroidV
         val pinned = path !in favorites
         viewModelScope.launch { settingsRepo.setFavorites(if (pinned) favorites + path else favorites - path) }
         message(if (pinned) "Added \"${File(path).name}\" to favourites" else "Removed \"${File(path).name}\" from favourites")
+        clearSelection()
+    }
+
+    /** What a folder is called: a volume's top folder by the volume's name. */
+    private fun labelOf(path: String) = places.firstOrNull { it.path == path }?.label ?: File(path).name
+
+    val canAddToHomeScreen get() = Shortcuts.canPin(getApplication())
+
+    /** The launcher shows a question of its own, so there is only something to say when it does not. */
+    fun addToHomeScreen(path: String) {
+        if (!Shortcuts.pin(getApplication(), path, labelOf(path))) message("Your home screen doesn't take shortcuts")
         clearSelection()
     }
 
