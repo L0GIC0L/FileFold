@@ -27,6 +27,8 @@ import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 
 /** Hands out the bytes of a "song" as its cover, as the phone would do with the picture inside one. */
 @Implements(MediaMetadataRetriever::class)
@@ -74,6 +76,48 @@ class CoversTest {
         assertTrue(load(folder.newFile("broken.pdf").apply { writeText("no") }) is ErrorResult)
     }
 
+    private fun picture(color: Int) = ByteArrayOutputStream().also {
+        Bitmap.createBitmap(200, 300, Bitmap.Config.ARGB_8888).apply { eraseColor(color) }.compress(Bitmap.CompressFormat.PNG, 100, it)
+    }.toByteArray()
+
+    private fun zip(name: String, vararg files: Pair<String, Any>) = folder.newFile(name).apply {
+        ZipOutputStream(outputStream()).use { zip ->
+            files.forEach { (path, content) ->
+                zip.putNextEntry(ZipEntry(path))
+                zip.write(content as? ByteArray ?: (content as String).toByteArray())
+            }
+        }
+    }
+
+    private val container = "META-INF/container.xml" to
+        """<?xml version="1.0"?><container xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OEBPS/book.opf"/></rootfiles></container>"""
+
+    private fun colorOf(file: File) = (load(file) as SuccessResult).image.toBitmap().getPixel(5, 5)
+
+    @Test fun aBookShowsItsCover() {
+        val art = arrayOf("OEBPS/a.png" to picture(Color.BLUE), "OEBPS/Front Page.png" to picture(Color.RED))
+        fun book(name: String, meta: String, mark: String) = zip(
+            name, container, *art,
+            "OEBPS/book.opf" to """<opf:package xmlns:opf="http://www.idpf.org/2007/opf"><opf:metadata>$meta</opf:metadata><opf:manifest>
+                <opf:item id="a" href="a.png" media-type="image/png"/><opf:item id="f" href="Front%20Page.png" media-type="image/png" $mark/></opf:manifest></opf:package>""",
+        )
+        assertEquals("marked", Color.RED, colorOf(book("three.epub", "", "properties=\"cover-image\"")))
+        assertEquals("pointed to", Color.RED, colorOf(book("two.epub", "<opf:meta name=\"cover\" content=\"f\"/>", "")))
+        assertTrue("says nothing", load(book("none.epub", "", "")) is ErrorResult)
+        assertEquals("by its name", Color.GREEN, colorOf(zip("plain.epub", "x/a.png" to picture(Color.BLUE), "x/Cover.png" to picture(Color.GREEN))))
+        assertTrue(load(folder.newFile("broken.epub").apply { writeText("no") }) is ErrorResult)
+    }
+
+    @Test fun aComicShowsItsFirstPage() {
+        val comic = zip("comic.cbz", "__MACOSX/0.png" to picture(Color.BLUE), "p/10.png" to picture(Color.BLUE), "p/2.png" to picture(Color.RED), "a.txt" to "x")
+        assertEquals(Color.RED, colorOf(comic))
+    }
+
+    @Test fun pathsInABook() {
+        assertEquals("img/a b.png", BookCover.resolve("OEBPS/book.opf", "../img/a%20b.png"))
+        assertEquals("a.png", BookCover.resolve("book.opf", "./a.png"))
+    }
+
     @Test fun pagesFitTheTile() {
         assertEquals(100 to 141, Covers.pageSize(595, 842, 100))
         assertEquals("a receipt is cut off", 100 to 300, Covers.pageSize(200, 9000, 100))
@@ -90,8 +134,8 @@ class CoversTest {
 
     @Test fun whichFilesHaveOne() {
         fun has(name: String) = FileTypes.hasThumbnail(name, FileTypes.kindOf(name))
-        assertTrue(listOf("a.pdf", "a.mp3", "a.jpg", "a.mp4").all(::has))
-        assertFalse(listOf("a.txt", "a.zip", "a.tiff").any(::has))
+        assertTrue(listOf("a.pdf", "a.mp3", "a.jpg", "a.mp4", "a.epub", "a.cbz").all(::has))
+        assertFalse(listOf("a.txt", "a.zip", "a.tiff", "a.mobi").any(::has))
         assertFalse(FileTypes.hasThumbnail("Songs.mp3", FileKind.FOLDER))
     }
 }

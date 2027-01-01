@@ -7,6 +7,7 @@ Work goes from the top down, in small releases. The order changes when using the
 
 ## Done
 
+- **1.16.0** Covers of e-books and comics as thumbnails.
 - **1.15.0** A widget with the favourites and what is new in them today.
 - **1.14.0** Folders as icons on the home screen, and favourites in the menu of FileFold's own icon.
 - **1.13.0** Thumbnails for PDFs and album covers.
@@ -18,7 +19,6 @@ Work goes from the top down, in small releases. The order changes when using the
 
 ## Next
 
-- **Covers for e-books**, as PDFs and songs already have.
 - **Documents and spreadsheets** in a simple viewer.
 
 ## Later

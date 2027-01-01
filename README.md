@@ -102,7 +102,7 @@ Android 17 (API 37) and runs on Android 11 (API 30) and newer.
 
 **Browsing**
 - List and grid views, with thumbnails for photos, videos, PDFs (the
-  first page) and music (the album cover).
+  first page), music (the album cover), e-books (EPUB) and comics (CBZ).
 - Breadcrumb path bar and pull to refresh.
 - **Search** looks through the current folder and everything below it, and
   lists matches as it finds them. Type words in any order, or a pattern such

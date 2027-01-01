@@ -198,7 +198,8 @@ fun InfoScreen(vm: BrowserViewModel, target: DetailTarget, info: FileInfo, showB
 
 @Composable
 private fun InfoHeader(info: FileInfo) {
-    KindBadge(FileTypes.kindOf(info.name, info.isDirectory), size = 88.dp)
+    val kind = FileTypes.kindOf(info.name, info.isDirectory)
+    KindBadge(kind, size = 88.dp, cover = info.localFile?.takeIf { FileTypes.hasThumbnail(info.name, kind) })
     Spacer(Modifier.height(12.dp))
     Text(info.name, style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center)
     Text(info.typeLabel, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
