@@ -66,6 +66,7 @@ import io.github.l0gic0l.filefold.ui.browser.EmptyState
 import io.github.l0gic0l.filefold.ui.browser.FileList
 import io.github.l0gic0l.filefold.ui.browser.Location
 import io.github.l0gic0l.filefold.ui.setAppContent
+import io.github.l0gic0l.filefold.util.Covers
 import io.github.l0gic0l.filefold.util.IncomingFiles
 import io.github.l0gic0l.filefold.util.Launch
 import io.github.l0gic0l.filefold.util.Place
@@ -85,6 +86,7 @@ class PickerActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        Covers.install()
         val types = intent.getStringArrayExtra(Intent.EXTRA_MIME_TYPES)?.toList()
             ?: listOfNotNull(intent.type).filter { it != "*/*" }
         val multiple = intent.getBooleanExtra(Intent.EXTRA_ALLOW_MULTIPLE, false)
